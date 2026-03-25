@@ -9,6 +9,7 @@ from .state import (
     ReconciliationMatch,
     GraphState,
 )
+from .graph import SentinelleWorkflow, CompiledWorkflow, create_workflow
 
 __all__ = [
     "WorkflowStatus",
@@ -18,4 +19,7 @@ __all__ = [
     "NERResult",
     "ReconciliationMatch",
     "GraphState",
+    "SentinelleWorkflow",
+    "CompiledWorkflow",
+    "create_workflow",
 ]
