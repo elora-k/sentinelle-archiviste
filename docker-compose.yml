@@ -1,0 +1,77 @@
+version: '3.9'
+
+services:
+  # Main application service
+  sentinelle:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sentinelle-archiviste
+    environment:
+      - PYTHONUNBUFFERED=1
+      - MLX_MODEL_PATH=/app/data/models/mistral-7b-instruct-v0.3-q4_k_m
+      - WORKFLOW_CHECKPOINT_DB=/app/data/checkpoints/workflow.db
+      - LOG_FILE=/app/logs/sentinelle.log
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+      - ./logs:/app/logs
+      - ./config:/app/config
+    ports:
+      - "8000:8000"  # API (future)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Frontend service (Streamlit)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: sentinelle-frontend
+    environment:
+      - STREAMLIT_SERVER_PORT=8501
+      - STREAMLIT_SERVER_HEADLESS=true
+      - STREAMLIT_LOGGER_LEVEL=info
+    volumes:
+      - ./data:/app/data:ro
+      - ./outputs:/app/outputs:ro
+      - ./config:/app/config:ro
+    ports:
+      - "8501:8501"
+    depends_on:
+      sentinelle:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Database service (optional, for future scaling)
+  # postgres:
+  #   image: postgres:16-alpine
+  #   container_name: sentinelle-db
+  #   environment:
+  #     POSTGRES_DB: sentinelle
+  #     POSTGRES_USER: sentinelle
+  #     POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+
+volumes:
+  # postgres_data:
+  #   driver: local
+
+networks:
+  default:
+    name: sentinelle-network
+    driver: bridge
