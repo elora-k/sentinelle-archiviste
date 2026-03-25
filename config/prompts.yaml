@@ -1,0 +1,285 @@
+# LLM Prompts for Sentinelle Archivistique
+# Prompts used by agents for reasoning and processing
+
+# Collecteur Agent prompts
+collecteur:
+  # Main extraction prompt for ScrapeGraphAI
+  extraction_prompt: |
+    Extract structured information from this auction lot page.
+
+    Return ONLY valid JSON with these exact fields (no markdown, no extra text):
+    {
+      "lots": [
+        {
+          "lot_id": "string (unique identifier)",
+          "title": "string (lot title)",
+          "description": "string (detailed description, may be multiline)",
+          "estimation_min": "number or null (minimum estimated value in euros)",
+          "estimation_max": "number or null (maximum estimated value in euros)",
+          "location": "string or null (auction location)",
+          "date": "string or null (auction date in YYYY-MM-DD format)",
+          "image_urls": ["array of strings (all image URLs)"]
+        }
+      ]
+    }
+
+    If no information is available for a field, use null (not empty string).
+    Extract ALL lots visible on the page.
+
+  # Prompt for deciding which site to scrape
+  decision_prompt: |
+    You are deciding which auction site to scrape for archival documents.
+
+    Available sources:
+    - Interencheres (most documents listed, broad scope)
+    - Drouot (prestigious auctions, specialized)
+
+    Which source should we scrape next?
+    Respond with ONLY: "interencheres" or "drouot"
+
+# HTR Agent prompts
+htr:
+  # Prompt for evaluating transcription quality
+  evaluation_prompt: |
+    You are evaluating the quality of handwritten text recognition (HTR).
+
+    Transcription: {transcription}
+    Confidence Score: {confidence:.1%}
+
+    Consider the following:
+    1. Is this transcription plausible for 19th century French handwriting?
+    2. Are there obvious OCR/HTR errors (unusual character combinations)?
+    3. Does it follow French grammar and syntax?
+    4. Are proper names and specialized terms correctly recognized?
+
+    Should this transcription be reviewed by a human archivist?
+    Respond with ONLY: "YES" or "NO"
+
+  # Prompt for improving transcriptions
+  correction_prompt: |
+    You are an expert in 19th century French paleography.
+
+    Original HTR transcription:
+    {original_transcription}
+
+    Context (surrounding text):
+    {context}
+
+    Based on the context and your knowledge of historical French handwriting patterns,
+    suggest corrections to this transcription.
+
+    Respond in JSON format:
+    {
+      "corrections": [
+        {"original": "word", "corrected": "word", "confidence": 0.95, "reason": "explanation"}
+      ]
+    }
+
+# NER Agent prompts
+ner:
+  # Main entity extraction prompt
+  extraction_prompt: |
+    Extract named entities from this archival text.
+
+    Text: {text}
+
+    Identify ALL entities of these types:
+    - PERSON: Full names of individuals, titles/roles (e.g., "Victor Hugo", "Monsieur le Préfet")
+    - PLACE: Geographic locations, addresses, buildings (e.g., "Paris", "rue Saint-Antoine", "la Sorbonne")
+    - ORG: Organizations, institutions, companies (e.g., "Archives nationales", "Société des amis")
+    - EVENT: Historical events, sales, publications (e.g., "Vente du 15 avril", "Révolution française")
+    - DATE: Temporal expressions (e.g., "1850", "15 avril", "dimanche dernier")
+    - ARTIFACT: Objects, artworks, documents (e.g., "Manuscrit autographe", "Portrait à l'huile")
+
+    Return as JSON array (no markdown, only JSON):
+    [
+      {
+        "text": "entity text",
+        "type": "PERSON|PLACE|ORG|EVENT|DATE|ARTIFACT",
+        "start": integer (character position),
+        "end": integer (character position),
+        "confidence": float (0.0-1.0)
+      }
+    ]
+
+    Rules:
+    - Include ONLY clear, confident entities
+    - Do NOT include partial matches
+    - Character positions must be accurate
+    - Confidence must reflect actual certainty
+
+  # CIDOC-CRM mapping prompt
+  cidoc_mapping_prompt: |
+    Map this entity to CIDOC-CRM class and identify relationships.
+
+    Entity Text: {entity_text}
+    Entity Type: {entity_type}
+    Document Context: {context}
+
+    CIDOC-CRM classes to choose from:
+    - E21_Person: Individual human beings
+    - E53_Place: Geographical areas, physical locations
+    - E74_Group: Organized groups, organizations
+    - E5_Event: Occurrences, historical events
+    - E52_Time-Span: Temporal extents, time periods
+    - E22_Human-Made_Object: Artifacts, documents, artworks
+    - E31_Document: Textual or multimedia documents
+
+    Respond in JSON format:
+    {
+      "cidoc_class": "E21_Person|E53_Place|...",
+      "preferred_label": "standardized name/identifier",
+      "alternative_labels": ["alias1", "alias2"],
+      "relationships": [
+        {
+          "target_entity": "entity name",
+          "target_type": "PERSON|PLACE|...",
+          "relationship": "property_name",
+          "confidence": 0.85
+        }
+      ]
+    }
+
+  # Prompt for relationship extraction
+  relationship_prompt: |
+    Extract relationships between entities in historical text.
+
+    Entities:
+    {entities_json}
+
+    Text excerpt:
+    {text_excerpt}
+
+    Find relationships between these entities using CIDOC-CRM properties:
+    - P53_has_former_or_current_location (PERSON/EVENT at PLACE)
+    - P4_has_time-span (EVENT/PERSON during DATE)
+    - P11_had_participant (EVENT involved PERSON/ORG)
+    - P108_has_produced (PERSON created ARTIFACT)
+    - P98_brought_into_life (PERSON born)
+
+    Return JSON array:
+    [
+      {
+        "subject": "entity name",
+        "predicate": "P53_has_former_or_current_location|...",
+        "object": "entity name",
+        "confidence": 0.8,
+        "supporting_text": "quote from text"
+      }
+    ]
+
+# Reconciliation Agent prompts
+reconciliation:
+  # Prompt for building optimal search queries
+  query_building_prompt: |
+    Build an optimal search query for archival databases.
+
+    Document Information:
+    - Title: {document_title}
+    - Extracted Entities:
+      {entities_json}
+    - Time Period: {date_range}
+    - Geographic Scope: {location}
+
+    Create search queries optimized for:
+    1. Gallica (BnF digital library) - focus on manuscript titles and creator names
+    2. FranceArchives (regional archives) - use geographic and creator information
+
+    Return JSON:
+    {
+      "gallica_query": "optimized Gallica SRU query string",
+      "francearchives_query": "optimized FranceArchives query",
+      "keywords": ["keyword1", "keyword2"],
+      "should_search": true|false
+    }
+
+  # Prompt for evaluating reconciliation matches
+  match_evaluation_prompt: |
+    Evaluate if this archive record matches our document.
+
+    Source Document:
+    - Title: {source_title}
+    - Entities: {source_entities}
+    - Time: {source_time}
+
+    Archive Record:
+    - Title: {archive_title}
+    - Creators: {archive_creators}
+    - Date: {archive_date}
+    - Description: {archive_description}
+
+    Score the match from 0.0 (no match) to 1.0 (certain match).
+    Consider:
+    1. Title/keyword overlap
+    2. Creator/author alignment
+    3. Temporal proximity
+    4. Content similarity
+    5. Entity overlap
+
+    Return JSON:
+    {
+      "match_score": 0.85,
+      "reasoning": "explanation of score",
+      "key_matches": ["matching field1", "matching field2"],
+      "uncertain_aspects": ["aspect1"]
+    }
+
+# General utility prompts
+general:
+  # Prompt for task routing
+  routing_prompt: |
+    You are routing a document through the Sentinelle Archivistique workflow.
+
+    Document Summary:
+    {document_summary}
+
+    Based on the document type and content, what processing steps are needed?
+
+    Respond with JSON:
+    {
+      "needs_scraping": true|false,
+      "needs_htr": true|false (has handwritten content),
+      "needs_ner": true|false,
+      "needs_reconciliation": true|false,
+      "priority": "high|medium|low",
+      "notes": "any special handling needed"
+    }
+
+  # Prompt for error handling
+  error_recovery_prompt: |
+    An error occurred in document processing:
+
+    Error: {error_message}
+    Step: {processing_step}
+    Document: {document_id}
+
+    What should be done?
+    Options:
+    - "retry": Retry the same operation
+    - "skip": Skip this step and continue
+    - "manual": Mark for manual review
+    - "abort": Stop processing this document
+
+    Respond with ONLY: "retry" | "skip" | "manual" | "abort"
+
+  # Prompt for quality assessment
+  quality_assessment_prompt: |
+    Assess the overall quality of processing results.
+
+    Results Summary:
+    {results_summary}
+
+    Quality Criteria:
+    1. Data completeness (all required fields extracted)
+    2. Accuracy (confidence scores, validation)
+    3. Semantic correctness (entities mapped to CIDOC-CRM correctly)
+    4. Archive reconciliation (matches found and validated)
+
+    Provide JSON assessment:
+    {
+      "overall_quality": "high|medium|low",
+      "completeness_score": 0.85,
+      "accuracy_score": 0.78,
+      "missing_elements": ["element1"],
+      "recommendations": ["improvement1", "improvement2"]
+    }

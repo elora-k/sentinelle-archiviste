@@ -1,0 +1,195 @@
+# Agent Configurations
+# Settings for each specialized agent in the workflow
+
+# MLX configuration (shared across all agents)
+mlx:
+  model_path: "data/models/mistral-7b-instruct-v0.3-q4_k_m"
+  quantization: "q4_k_m"
+  max_tokens: 2048
+  temperature: 0.7
+
+# Collecteur Agent - Web scraping
+collecteur:
+  max_react_iterations: 5
+  rate_limit_delay: 2  # seconds between requests
+
+  interencheres:
+    enabled: true
+    base_url: "https://www.interencheres.com"
+    rate_limit: 1  # requests per second
+    timeout: 30
+    search_path: "/ventes-aux-encheres"
+    search_params:
+      category: "livres-manuscrits"
+      sort: "newest"
+    headless: true
+    extract_timeout: 10
+
+  drouot:
+    enabled: false  # Enable once implemented
+    base_url: "https://www.drouot.com"
+    rate_limit: 1
+    timeout: 30
+    estimate_path: "/Estimations"
+
+# HTR Agent - Handwritten Text Recognition
+htr:
+  # Model configuration
+  trocr_model: "Riksarkivet/trocr-base-handwritten-hist-swe-2"
+  confidence_threshold: 0.75  # Flag for review if below
+  max_react_iterations: 3
+
+  # Pipeline configuration
+  pipeline:
+    segmentation_model: "detectron2"  # For line segmentation
+    line_ordering: "top-to-bottom"
+    language: "fr"
+    export_format: "text"
+
+  # Quality control
+  min_line_confidence: 0.5
+  enable_spell_check: true
+  spell_check_language: "fr_FR"
+
+  # Active learning
+  enable_active_learning: true
+  correction_feedback_path: "data/htr_corrections/"
+
+# NER Agent - Named Entity Recognition
+ner:
+  # spaCy model for base NER
+  spacy_model: "fr_core_news_lg"
+  confidence_threshold: 0.7  # Flag low-confidence entities for review
+  max_react_iterations: 4
+
+  # Entity types to extract
+  entity_types:
+    - PERSON
+    - PLACE
+    - ORG
+    - EVENT
+    - DATE
+    - ARTIFACT
+
+  # CIDOC-CRM configuration
+  cidoc:
+    version: "7.2"
+    enable_relationship_inference: true
+    relationship_distance_chars: 200  # Max chars between entities to infer relationship
+
+    # Custom entity type mappings
+    entity_class_mappings:
+      PERSON: "E21_Person"
+      PLACE: "E53_Place"
+      ORG: "E74_Group"
+      EVENT: "E5_Event"
+      DATE: "E52_Time-Span"
+      ARTIFACT: "E22_Human-Made_Object"
+
+    # CIDOC-CRM properties for relationships
+    properties:
+      identified_by: "P1_is_identified_by"
+      has_location: "P53_has_former_or_current_location"
+      has_timespan: "P4_has_time-span"
+      participated_in: "P11_had_participant"
+      created: "P108_has_produced"
+      owned_by: "P52_has_current_owner"
+
+# Reconciliation Agent
+reconciliation:
+  # Matching thresholds
+  match_threshold: 0.8  # Minimum match score to report
+  max_results_per_source: 10
+
+  # Gallica (BnF) configuration
+  gallica:
+    enabled: true
+    sru_endpoint: "https://gallica.bnf.fr/SRU"
+    timeout: 15
+    max_records: 10
+
+    # SRU query configuration
+    version: "1.2"
+    operation: "searchRetrieve"
+    record_schema: "info:srw/schema/1/dcxml-v1.1"
+
+    # Query building
+    boost_titles: true
+    title_weight: 2.0
+
+  francearchives:
+    enabled: false  # No public API - requires EAD XML exports
+    ead_export_path: "data/external/francearchives_ead"
+    ead_file_pattern: "*.xml"
+
+# Workflow configuration
+workflow:
+  # Checkpointing
+  checkpoint_db: "data/checkpoints/workflow.db"
+  enable_checkpointing: true
+  checkpoint_interval: 5  # Save checkpoint every N operations
+
+  # Interruption points for human-in-the-loop
+  interrupt_before:
+    - "htr_review"
+    - "ner_review"
+
+  # Retry configuration
+  max_retries: 3
+  retry_delay: 5  # seconds
+
+  # Logging
+  log_level: "INFO"
+  log_file: "logs/sentinelle.log"
+
+  # Concurrency
+  max_concurrent_operations: 4
+  chunk_size: 10  # Process documents in chunks
+
+# Knowledge graph configuration
+knowledge_graph:
+  # NetworkX graph settings
+  graph_type: "MultiDiGraph"  # Allow multiple edges between nodes
+
+  # Weak signal detection
+  weak_signals:
+    recurring_entity_threshold: 3  # Mention in N+ documents
+    geographic_cluster_min_places: 5
+    archive_gap_threshold: 0.5  # % of docs without archive matches
+
+  # Visualization
+  visualization:
+    enable: true
+    engine: "pyvis"
+    height: "800px"
+    width: "100%"
+    node_size_by: "degree"  # Size nodes by connection count
+    edge_width_by: "confidence"
+
+    # Physics simulation
+    physics:
+      enabled: true
+      stabilization:
+        iterations: 200
+      barnesHut:
+        gravitationalConstant: -80000
+        centralGravity: 0.3
+        springLength: 200
+        springConstant: 0.001
+
+# Human-in-the-loop configuration
+human_loop:
+  # UI settings
+  ui_framework: "rich"  # Text-based UI with Rich
+
+  # Validation thresholds
+  require_htr_review: true
+  require_ner_review: true
+
+  # Feedback collection
+  collect_corrections: true
+  save_corrections_path: "data/human_feedback/"
+
+  # Active learning
+  enable_active_learning: true
+  min_corrections_for_retraining: 10
