@@ -26,6 +26,28 @@ st.markdown("""<style>
 .stat-box .l { font-size: 0.8em; color: #666; }
 </style>""", unsafe_allow_html=True)
 
+# Navigation pages
+_NAV_PAGES = [
+    "\U0001f680 Lancer",
+    "\U0001f4ca R\u00e9sultats",
+    "\U0001f4cb Rapport",
+    "\U0001f578\ufe0f Graphe",
+    "\u2699\ufe0f Config",
+]
+
+# Map short names to full page labels for navigation buttons
+_PAGE_MAP = {
+    "Résultats": "\U0001f4ca R\u00e9sultats",
+    "Rapport": "\U0001f4cb Rapport",
+    "Graphe": "\U0001f578\ufe0f Graphe",
+}
+
+# Handle navigation from buttons
+_default_index = 0
+if "nav_target" in st.session_state and st.session_state.nav_target in _NAV_PAGES:
+    _default_index = _NAV_PAGES.index(st.session_state.nav_target)
+    del st.session_state.nav_target
+
 # Sidebar
 with st.sidebar:
     st.title("\U0001f3db\ufe0f Sentinelle")
@@ -33,13 +55,8 @@ with st.sidebar:
     st.divider()
     page = st.radio(
         "Navigation",
-        [
-            "\U0001f680 Lancer",
-            "\U0001f4ca R\u00e9sultats",
-            "\U0001f4cb Rapport",
-            "\U0001f578\ufe0f Graphe",
-            "\u2699\ufe0f Config",
-        ],
+        _NAV_PAGES,
+        index=_default_index,
         label_visibility="collapsed",
     )
 
@@ -58,8 +75,11 @@ if "is_running" not in st.session_state:
 def run_pipeline(demo: bool, use_llm: bool):
     """Execute pipeline synchronously from Streamlit."""
     pipeline = Pipeline(st.session_state.config, use_llm=use_llm)
-    loop = asyncio.get_event_loop()
-    return loop.run_until_complete(pipeline.run(demo=demo))
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(pipeline.run(demo=demo))
+    finally:
+        loop.close()
 
 
 # === LANCER ===
@@ -74,7 +94,7 @@ if page == "\U0001f680 Lancer":
             help="Donn\u00e9es de lots pr\u00e9-configur\u00e9es",
         )
         use_llm = st.toggle(
-            "Utiliser le LLM local (Mistral via MLX)",
+            "Utiliser le LLM local (Qwen 2.5 3B via MLX)",
             value=False,
             help="V\u00e9rification des entit\u00e9s par IA locale. N\u00e9cessite ~4 GB RAM.",
         )
@@ -133,6 +153,22 @@ if page == "\U0001f680 Lancer":
         c3.metric("\U0001f517 Concordances", sum(len(a.archive_matches) for a in r.analyses))
         c4.metric("\U0001f50d Signaux", len(r.weak_signals))
 
+        # Navigation buttons
+        st.divider()
+        nav1, nav2, nav3 = st.columns(3)
+        with nav1:
+            if st.button("\U0001f4ca Voir les résultats", use_container_width=True):
+                st.session_state.nav_target = _PAGE_MAP["Résultats"]
+                st.rerun()
+        with nav2:
+            if st.button("\U0001f4cb Voir le rapport", use_container_width=True):
+                st.session_state.nav_target = _PAGE_MAP["Rapport"]
+                st.rerun()
+        with nav3:
+            if st.button("\U0001f578\ufe0f Voir le graphe", use_container_width=True):
+                st.session_state.nav_target = _PAGE_MAP["Graphe"]
+                st.rerun()
+
 
 # === RESULTATS ===
 elif page == "\U0001f4ca R\u00e9sultats":
@@ -170,6 +206,7 @@ elif page == "\U0001f4ca R\u00e9sultats":
                 types: dict[str, int] = {}
                 for e in all_ents:
                     types[e["Type"]] = types.get(e["Type"], 0) + 1
+                st.subheader("Répartition des entités par type")
                 st.bar_chart(types)
                 st.dataframe(
                     pd.DataFrame(all_ents), use_container_width=True, hide_index=True
@@ -221,7 +258,11 @@ elif page == "\U0001f4ca R\u00e9sultats":
                         use_container_width=True, hide_index=True,
                     )
             else:
-                st.info("Aucune concordance. V\u00e9rifiez la connexion r\u00e9seau.")
+                st.info(
+                    "Aucune concordance trouvée. Les requêtes vers Gallica/BnF"
+                    " peuvent être bloquées par le réseau (TLS). Les résultats"
+                    " data.bnf.fr SPARQL sont affichés séparément."
+                )
 
 
 # === RAPPORT ===
@@ -292,18 +333,15 @@ elif page == "\u2699\ufe0f Config":
     col1, col2 = st.columns(2)
     with col1:
         st.subheader("Sources")
-        _on, _off = "✅", "❌"
-        interencheres_ok = c.get("collecteur", {}).get("interencheres", {}).get("enabled")
         drouot_ok = c.get("collecteur", {}).get("drouot", {}).get("enabled")
-        gallica_ok = c.get("reconciliation", {}).get("gallica", {}).get("enabled")
-        st.write(f"Interenchères: {_on if interencheres_ok else _off}")
-        st.write(f"Drouot: {_on if drouot_ok else _off}")
-        st.write(f"Gallica: {_on if gallica_ok else _off}")
+        st.write(f"Drouot : {'✅ Actif' if drouot_ok else '❌ Désactivé'}")
+        st.write("Interenchères : ⚠️ Bloqué (Cloudflare WAF)")
+        st.write("Gallica : ⚠️ TLS variable")
     with col2:
         st.subheader("Mod\u00e8les")
         st.write(f"spaCy: {c.get('ner', {}).get('spacy_model', 'fr_core_news_sm')}")
         st.write(
-            f"LLM: {c.get('mlx', {}).get('model_id', 'mlx-community/Mistral-7B-Instruct-v0.3-4bit')}"
+            f"LLM: {c.get('mlx', {}).get('model_id', 'mlx-community/Qwen2.5-3B-Instruct-4bit')}"
         )
     st.subheader("CIDOC-CRM")
     mappings = c.get("ner", {}).get("cidoc", {}).get("entity_class_mappings", {})

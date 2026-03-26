@@ -2,6 +2,8 @@
 
 import logging
 import os
+import re
+from collections import Counter
 from typing import Optional
 
 import networkx as nx
@@ -32,18 +34,18 @@ class Grapheur:
                 full_title=lot.title,
                 location=lot.location or "",
                 source=lot.source_site,
-                color="#6fa8dc",
-                size=30,
+                color="#F44336",
+                size=35,
             )
 
             # Add entity nodes and edges
             for entity in analysis.entities:
                 eid = f"entity:{entity.text.lower().replace(' ', '_')}"
                 color_map = {
-                    "PERSON": "#f6b26b",
-                    "PLACE": "#93c47d",
-                    "ORG": "#e06666",
-                    "ARTIFACT": "#ffd966",
+                    "PERSON": "#4CAF50",
+                    "PLACE": "#2196F3",
+                    "ORG": "#9C27B0",
+                    "ARTIFACT": "#FF9800",
                     "EVENT": "#b4a7d6",
                     "DATE": "#cccccc",
                 }
@@ -57,7 +59,7 @@ class Grapheur:
                         cidoc_class=entity.cidoc_class.value,
                         confidence=entity.confidence,
                         color=color_map.get(entity.type.value, "#cccccc"),
-                        size=20,
+                        size=25,
                     )
 
                 self.graph.add_edge(
@@ -125,28 +127,91 @@ class Grapheur:
                     importance=min(1.0, len(lot_connections) / 5),
                 ))
 
-        # 2. Geographic clusters
-        places = [
-            self.graph.nodes[n].get("label", "")
-            for n in entity_nodes
+        # 2. Geographic clusters (filter generic cities with higher threshold)
+        generic_cities = {"paris", "lyon", "marseille"}
+        place_nodes = [
+            n for n in entity_nodes
             if self.graph.nodes[n].get("entity_type") == "PLACE"
         ]
-        if len(places) >= 3:
+        # Count lot connections per place
+        filtered_places = []
+        for pid in place_nodes:
+            label = self.graph.nodes[pid].get("label", "")
+            lot_connections = [
+                pred for pred in self.graph.predecessors(pid)
+                if self.graph.nodes[pred].get("node_type") == "lot"
+            ]
+            threshold = 4 if label.lower().strip() in generic_cities else 1
+            if len(lot_connections) >= threshold:
+                filtered_places.append(label)
+
+        if len(filtered_places) >= 3:
             signals.append(WeakSignal(
                 signal_type="geographic_cluster",
                 description=(
-                    f"{len(places)} lieux identifiés"
+                    f"{len(filtered_places)} lieux identifiés"
                     " — concentration patrimoniale potentielle"
                 ),
-                entities=places[:10],
-                importance=min(1.0, len(places) / 10),
+                entities=filtered_places[:10],
+                importance=min(1.0, len(filtered_places) / 10),
             ))
 
-        # 3. Archive gaps
+        # 3. Heritage alert — lots mentioning protected heritage keywords
+        heritage_keywords = re.compile(
+            r"\b(monument\s+historique|classé|inscrit|abbaye|\bMH\b)\b",
+            re.IGNORECASE,
+        )
         lot_nodes = [
             n for n in self.graph.nodes()
             if self.graph.nodes[n].get("node_type") == "lot"
         ]
+        heritage_lots = []
+        for lot in lot_nodes:
+            data = self.graph.nodes[lot]
+            text = f"{data.get('full_title', '')} {data.get('label', '')}"
+            if heritage_keywords.search(text):
+                heritage_lots.append(data.get("label", lot))
+        if heritage_lots:
+            signals.append(WeakSignal(
+                signal_type="heritage_alert",
+                description=(
+                    f"{len(heritage_lots)} lot(s) mentionnant du patrimoine protégé"
+                    " — vérification prioritaire recommandée"
+                ),
+                entities=heritage_lots,
+                importance=1.0,
+            ))
+
+        # 4. Collection dispersal — 2+ lots with same provenance
+        provenance_re = re.compile(
+            r"(?:collection|provenance|ancienne\s+collection)\s+([A-ZÀ-Ü][\w\s\-']{2,30})",
+            re.IGNORECASE,
+        )
+        provenance_counter: Counter = Counter()
+        provenance_lots: dict[str, list[str]] = {}
+        for lot in lot_nodes:
+            data = self.graph.nodes[lot]
+            text = f"{data.get('full_title', '')} {data.get('label', '')}"
+            match = provenance_re.search(text)
+            if match:
+                prov = match.group(1).strip()
+                provenance_counter[prov] += 1
+                provenance_lots.setdefault(prov, []).append(
+                    data.get("label", lot)
+                )
+        for prov, count in provenance_counter.items():
+            if count >= 2:
+                signals.append(WeakSignal(
+                    signal_type="collection_dispersal",
+                    description=(
+                        f"Dispersion potentielle : {count} lots de la"
+                        f" collection {prov}"
+                    ),
+                    entities=provenance_lots[prov],
+                    importance=min(1.0, count / 3),
+                ))
+
+        # 5. Archive gaps
         unmatched = []
         for lot in lot_nodes:
             has_archive = any(
@@ -208,6 +273,9 @@ class Grapheur:
 
             try:
                 net.set_options("""{
+                    "nodes": {
+                        "font": {"size": 14, "face": "arial"}
+                    },
                     "physics": {
                         "enabled": true,
                         "barnesHut": {
@@ -219,10 +287,46 @@ class Grapheur:
             except Exception:
                 pass
 
+            # Prevent [Errno 17] File exists: 'lib' from Pyvis
+            lib_dir = os.path.join(os.path.dirname(output_path), "lib")
+            if os.path.exists(lib_dir) and not os.path.isdir(lib_dir):
+                os.remove(lib_dir)
+
             try:
                 net.write_html(output_path)
             except AttributeError:
                 net.show(output_path, notebook=False)
+            except OSError as e:
+                if e.errno == 17:  # File exists
+                    import shutil
+                    if os.path.exists(lib_dir):
+                        shutil.rmtree(lib_dir)
+                    try:
+                        net.write_html(output_path)
+                    except AttributeError:
+                        net.show(output_path, notebook=False)
+                else:
+                    raise
+
+            # Inject color legend into the HTML file
+            legend_html = """
+<div style="position:fixed;bottom:10px;left:10px;background:white;padding:10px;border:1px solid #ccc;border-radius:5px;z-index:1000;font-family:arial;font-size:13px">
+  <b>Légende</b><br>
+  <span style="color:#4CAF50">&#9679;</span> Personne (E21)<br>
+  <span style="color:#2196F3">&#9679;</span> Lieu (E53)<br>
+  <span style="color:#FF9800">&#9679;</span> Objet (E22)<br>
+  <span style="color:#9C27B0">&#9679;</span> Organisation (E74)<br>
+  <span style="color:#F44336">&#9679;</span> Lot d&#39;enchères<br>
+</div>
+"""
+            try:
+                with open(output_path, "r", encoding="utf-8") as f:
+                    html_content = f.read()
+                html_content = html_content.replace("</body>", legend_html + "</body>")
+                with open(output_path, "w", encoding="utf-8") as f:
+                    f.write(html_content)
+            except Exception as e:
+                logger.warning(f"Could not inject legend: {e}")
 
             logger.info(f"Graph HTML saved: {output_path}")
             return output_path

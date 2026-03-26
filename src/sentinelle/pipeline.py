@@ -105,7 +105,11 @@ class Pipeline:
         # 5. Report
         self._notify("Rapport", "Génération du rapport archiviste...", 0.80)
         try:
-            run.report_path = generate_report(run)
+            run.report_path = generate_report(
+                run,
+                mode="reel" if not demo else "demo",
+                llm_active=self.llm is not None,
+            )
             self._notify("Rapport", "Rapport HTML généré", 0.95)
         except Exception as e:
             run.errors.append(f"Rapport: {e}")

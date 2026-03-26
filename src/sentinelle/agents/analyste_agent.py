@@ -1,5 +1,6 @@
 """Agent Analyste — NER extraction + CIDOC-CRM mapping + LLM verification."""
 
+import json
 import logging
 import re
 from typing import Optional
@@ -27,6 +28,14 @@ ENGLISH_NOISE_PATTERNS = {
 
 ROMAN_NUMERAL_RE = re.compile(r'\b(I{1,3}|IV|VI{0,3}|IX|X{1,3}|XI{1,3}|XII|XVI?I{0,3})\b')
 PARTICLE_RE = re.compile(r"\b(d'|de |von |van |le |la |du |des )\b", re.IGNORECASE)
+
+# Stylistic prefixes: "époque Louis XVI" → Louis XVI is NOT a person here
+STYLE_PREFIXES = {
+    "époque", "style", "goût", "manière", "école", "atelier", "période", "règne",
+}
+
+# Regex for "collection [NAME]" pattern
+COLLECTION_RE = re.compile(r'\bcollection\s+', re.IGNORECASE)
 
 MONTH_NAMES = {
     "january", "february", "march", "april", "may", "june",
@@ -57,12 +66,7 @@ NOISE_WORDS = {
     "estimation", "lot", "vente", "enchère", "adjugé",
     # English common words (Drouot translates to English)
     "pair", "set", "french", "english", "russian", "undated",
-    "oblong", "autograph", "manuscript", "stained beech",
-    "green velvet upholstery", "half-basane with corners and brass",
-    "minister of police and prefect", "commissaire des guerres",
-    "autograph manuscript of a play",
-    "set of seven printed and manuscript works relating to architecture and",
-    "pair of slightly",
+    "oblong", "autograph", "manuscript",
     # Generic labels
     "november", "circa", "lix", "roy", "desseins",
     # Period/style names (not persons)
@@ -74,7 +78,6 @@ NOISE_WORDS = {
     "l:", "h:", "l :", "h :",
     # Auction catalog abbreviations
     "l.a.s.", "p.a.s.", "l.a.", "p.a.", "l.s.", "p.s.",
-    "24 l.a.s. and one",
 }
 
 
@@ -131,13 +134,13 @@ def _is_noise_entity(text: str) -> bool:
 
 # CIDOC-CRM relationship patterns: (type1, type2) → predicate
 RELATIONSHIP_PATTERNS = {
-    (EntityType.PERSON, EntityType.PLACE): "P53_has_former_or_current_location",
-    (EntityType.PERSON, EntityType.ARTIFACT): "P108_has_produced",
+    (EntityType.PERSON, EntityType.PLACE): "P74_has_current_or_former_residence",
+    (EntityType.PERSON, EntityType.ARTIFACT): "P108i_was_produced_by",
     (EntityType.PERSON, EntityType.DATE): "P4_has_time-span",
     (EntityType.EVENT, EntityType.PLACE): "P7_took_place_at",
     (EntityType.EVENT, EntityType.PERSON): "P11_had_participant",
     (EntityType.ARTIFACT, EntityType.PLACE): "P53_has_former_or_current_location",
-    (EntityType.ARTIFACT, EntityType.PERSON): "P52_has_current_owner",
+    (EntityType.ARTIFACT, EntityType.PERSON): "P51_has_former_or_current_owner",
 }
 
 
@@ -177,7 +180,7 @@ class Analyste:
         entities = self._merge_adjacent_entities(entities, text)
 
         # Post-process: fix misclassifications
-        entities = self._reclassify_entities(entities)
+        entities = self._reclassify_entities(entities, source_text=text)
 
         # Step 2: LLM verification (if available)
         if self.llm and self.llm.available:
@@ -220,11 +223,22 @@ class Analyste:
             etype = SPACY_LABEL_MAP.get(ent.label_, EntityType.ARTIFACT)
             cidoc = ENTITY_TO_CIDOC.get(etype.value, CIDOCClass.E22_OBJECT)
 
+            # Variable confidence based on entity length and word count
+            word_count = len(ent.text.strip().split())
+            if len(ent.text.strip()) < 3:
+                confidence = 0.5
+            elif word_count > 2:
+                confidence = 0.9
+            elif word_count == 1:
+                confidence = 0.7
+            else:
+                confidence = 0.85
+
             entities.append(NamedEntity(
                 text=ent.text,
                 type=etype,
                 cidoc_class=cidoc,
-                confidence=0.85,
+                confidence=confidence,
                 start_char=ent.start_char,
                 end_char=ent.end_char,
             ))
@@ -286,11 +300,32 @@ class Analyste:
 
         return merged
 
-    def _reclassify_entities(self, entities: list[NamedEntity]) -> list[NamedEntity]:
+    def _reclassify_entities(
+        self, entities: list[NamedEntity], source_text: str = ""
+    ) -> list[NamedEntity]:
         """Post-process: fix misclassified entities using heuristic rules."""
         for e in entities:
             text = e.text.strip()
             alpha = re.sub(r'[^A-Za-z]', '', text)
+
+            # Style prefix filter: "époque Louis XVI" → reclassify as DATE
+            if source_text and e.start_char is not None and e.start_char > 0:
+                lookback_start = max(0, e.start_char - 15)
+                preceding = source_text[lookback_start:e.start_char].strip().lower()
+                preceding_word = preceding.split()[-1] if preceding.split() else ""
+                if preceding_word in STYLE_PREFIXES:
+                    e.type = EntityType.DATE
+                    e.cidoc_class = ENTITY_TO_CIDOC.get("DATE", e.cidoc_class)
+                    e.confidence = min(e.confidence, 0.7)
+                    continue
+
+            # Collection pattern: "collection Barthou" → Barthou is a PERSON
+            if source_text and e.start_char is not None:
+                if COLLECTION_RE.search(
+                    source_text[max(0, e.start_char - 15):e.start_char + len(e.text)]
+                ):
+                    e.type = EntityType.PERSON
+                    e.cidoc_class = ENTITY_TO_CIDOC.get("PERSON", e.cidoc_class)
 
             # Known book/artwork titles that spaCy misclassifies as PERSON
             KNOWN_TITLES = {"chevalier des touches", "les misérables", "la langue des calculs"}
@@ -362,8 +397,9 @@ class Analyste:
             for i, e in enumerate(entities)
         )
 
-        prompt = f"""[INST] Tu es un expert en patrimoine culturel et archivistique.
-Voici des entites extraites automatiquement d'une description de lot d'encheres.
+        messages = [
+            {"role": "system", "content": "Tu es un expert en patrimoine culturel et archivistique."},
+            {"role": "user", "content": f"""Voici des entites extraites automatiquement d'une description de lot d'encheres.
 Certaines sont correctes, d'autres sont du bruit (mots communs, fragments).
 
 Texte source (extrait): "{text[:500]}"
@@ -375,17 +411,16 @@ Pour chaque entite, reponds UNIQUEMENT avec un JSON array. Chaque element:
 {{"id": numero, "keep": true/false, "type": "PERSON|PLACE|ORG|ARTIFACT|EVENT|DATE", "confidence": 0.0-1.0}}
 
 Supprime les faux positifs (mots communs, fragments de phrase, articles).
-Corrige le type si necessaire (ex: un nom de ville classe comme PERSON -> PLACE).
-[/INST]"""
+Corrige le type si necessaire (ex: un nom de ville classe comme PERSON -> PLACE)."""},
+        ]
 
-        response = self.llm.generate(prompt, max_tokens=300)
+        response = self.llm.chat(messages, max_tokens=300)
 
         if not response:
             # LLM failed, return all entities as-is
             return entities
 
         # Parse response
-        import json
         try:
             start = response.find("[")
             end = response.rfind("]") + 1
@@ -484,8 +519,9 @@ Corrige le type si necessaire (ex: un nom de ville classe comme PERSON -> PLACE)
             for i, t in enumerate(triples)
         )
 
-        prompt = f"""[INST] Tu es expert en ontologie CIDOC-CRM pour le patrimoine culturel.
-Voici des relations extraites d'une description de lot d'enchères. Valide chacune.
+        messages = [
+            {"role": "system", "content": "Tu es expert en ontologie CIDOC-CRM pour le patrimoine culturel."},
+            {"role": "user", "content": f"""Voici des relations extraites d'une description de lot d'enchères. Valide chacune.
 
 Texte: "{text[:500]}"
 
@@ -496,20 +532,20 @@ Pour chaque relation, réponds en JSON array:
 [{{"id": 1, "valid": true/false, "predicate": "P53_has_...", "reason": "..."}}]
 
 Prédicats CIDOC-CRM valides:
-- P53_has_former_or_current_location (personne/objet → lieu)
-- P108_has_produced (personne → objet créé)
+- P74_has_current_or_former_residence (personne → lieu)
+- P53_has_former_or_current_location (objet → lieu)
+- P108i_was_produced_by (personne → objet créé)
 - P4_has_time-span (entité → date/période)
 - P7_took_place_at (événement → lieu)
 - P11_had_participant (événement → personne)
-- P52_has_current_owner (objet → personne/org)
-[/INST]"""
+- P51_has_former_or_current_owner (objet → personne/org)"""},
+        ]
 
-        response = self.llm.generate(prompt, max_tokens=400)
+        response = self.llm.chat(messages, max_tokens=400)
 
         if not response:
             return triples
 
-        import json
         try:
             start = response.find("[")
             end = response.rfind("]") + 1

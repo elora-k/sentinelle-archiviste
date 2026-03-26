@@ -68,6 +68,7 @@ class LocalLLM:
                 self.tokenizer,
                 prompt=prompt,
                 max_tokens=max_tokens,
+                temp=temperature,
             )
             return response.strip()
         except Exception as e:
@@ -86,53 +87,13 @@ class LocalLLM:
             )
             return self.generate(prompt, max_tokens=max_tokens)
         except Exception as e:
-            # Fallback: manual prompt construction
+            # Fallback: manual Qwen ChatML prompt construction
             parts = []
             for msg in messages:
                 role = msg.get("role", "user")
                 content = msg.get("content", "")
-                if role == "system":
-                    parts.append(f"[INST] {content} [/INST]")
-                elif role == "user":
-                    parts.append(f"[INST] {content} [/INST]")
-                elif role == "assistant":
-                    parts.append(content)
+                parts.append(f"<|im_start|>{role}\n{content}<|im_end|>")
+            parts.append("<|im_start|>assistant\n")
             prompt = "\n".join(parts)
             return self.generate(prompt, max_tokens=max_tokens)
 
-    def verify_entity(self, entity_text: str, entity_type: str, context: str) -> dict:
-        """Ask LLM to verify/correct an entity classification.
-
-        Returns dict with 'verified' (bool), 'corrected_type' (optional), 'confidence'.
-        """
-        result = {"verified": True, "corrected_type": None, "confidence": 0.85}
-
-        if not self.available:
-            return result
-
-        prompt = f"""[INST] Tu es un expert en archivistique française. Vérifie cette entité extraite d'une description de lot d'enchères.
-
-Texte de l'entité: "{entity_text}"
-Type détecté: {entity_type}
-Contexte: "...{context}..."
-
-L'entité est-elle correctement classifiée? Réponds UNIQUEMENT en JSON:
-{{"verified": true/false, "corrected_type": "PERSON|PLACE|ORG|ARTIFACT|EVENT|DATE|null", "confidence": 0.0-1.0, "reason": "explication courte"}}
-[/INST]"""
-
-        response = self.generate(prompt, max_tokens=100, temperature=0.1)
-        if response:
-            import json
-            try:
-                # Extract JSON from response
-                start = response.find("{")
-                end = response.rfind("}") + 1
-                if start >= 0 and end > start:
-                    parsed = json.loads(response[start:end])
-                    result["verified"] = parsed.get("verified", True)
-                    result["corrected_type"] = parsed.get("corrected_type")
-                    result["confidence"] = parsed.get("confidence", 0.85)
-            except (json.JSONDecodeError, KeyError):
-                pass
-
-        return result

@@ -3,7 +3,7 @@
 
 # MLX configuration (shared across all agents)
 mlx:
-  model_path: "data/models/mistral-7b-instruct-v0.3-q4_k_m"
+  model_path: "mlx-community/Qwen2.5-3B-Instruct-4bit"
   quantization: "q4_k_m"
   max_tokens: 2048
   temperature: 0.7

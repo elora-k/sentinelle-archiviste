@@ -1,8 +1,11 @@
 """Generate professional HTML reports for archivists."""
 
+import html as html_mod
 import os
+import re
 from collections import Counter
 from datetime import datetime
+from typing import Optional
 
 from sentinelle.core.models import PipelineRun
 
@@ -12,21 +15,206 @@ MOIS_FR = {
     9: "septembre", 10: "octobre", 11: "novembre", 12: "décembre",
 }
 
+# Heritage alert keywords
+_KW_MH = re.compile(
+    r"\b(monument\s+historique|MH|classé|inscrit|ISMH)\b", re.IGNORECASE
+)
+_KW_PATRI = re.compile(
+    r"\b(abbaye|château|église|cathédrale|prieuré|couvent|manoir|chapelle)\b",
+    re.IGNORECASE,
+)
+_KW_PROVENANCE = re.compile(
+    r"\b(provenance|provenant|collection|ancien(ne)?|succession)\b",
+    re.IGNORECASE,
+)
+_SEUIL_ESTIMATION = 10_000  # EUR
+
+__version__ = "2.1.0"
+
 
 def _date_fr(dt: datetime) -> str:
     return f"{dt.day} {MOIS_FR[dt.month]} {dt.year}"
 
 
+def _esc(text: str) -> str:
+    """Escape user data for safe HTML injection."""
+    return html_mod.escape(str(text)) if text else ""
+
+
+# ---------------------------------------------------------------------------
+# Heritage alerts
+# ---------------------------------------------------------------------------
+
+def _detect_alerts(run: PipelineRun) -> list[dict]:
+    """Detect heritage alerts from lot data. Returns list of alert dicts."""
+    alerts: list[dict] = []
+
+    for lot in run.lots:
+        haystack = f"{lot.title} {lot.description}".lower()
+        raw = f"{lot.title} {lot.description}"
+
+        # MH alert (red)
+        if _KW_MH.search(raw):
+            alerts.append({
+                "level": "rouge",
+                "color": "#e74c3c",
+                "bg": "#fdecea",
+                "icon": "\u26a0\ufe0f",
+                "title": f"ALERTE MH : {lot.title[:80]}",
+                "detail": (
+                    "Ce lot mentionne un classement ou inscription au titre "
+                    "des Monuments Historiques. Droit de preemption possible."
+                ),
+                "lot_id": lot.lot_id,
+            })
+
+        # Patrimoine + provenance (orange)
+        elif _KW_PATRI.search(raw) and _KW_PROVENANCE.search(raw):
+            alerts.append({
+                "level": "orange",
+                "color": "#f39c12",
+                "bg": "#fef9e7",
+                "icon": "\U0001f3db\ufe0f",
+                "title": f"Patrimoine : {lot.title[:80]}",
+                "detail": (
+                    "Lot a forte valeur patrimoniale avec mention de provenance. "
+                    "Verification recommandee."
+                ),
+                "lot_id": lot.lot_id,
+            })
+
+        # High estimation (yellow)
+        if lot.estimation_max and lot.estimation_max >= _SEUIL_ESTIMATION:
+            alerts.append({
+                "level": "jaune",
+                "color": "#f1c40f",
+                "bg": "#fef9e7",
+                "icon": "\U0001f4b0",
+                "title": (
+                    f"Estimation elevee : "
+                    f"{lot.estimation_max:,.0f} EUR — {lot.title[:60]}"
+                ),
+                "detail": (
+                    "Estimation superieure a 10 000 EUR. "
+                    "Surveillance renforcee conseillee."
+                ),
+                "lot_id": lot.lot_id,
+            })
+
+    # Sort: rouge first, then orange, then jaune
+    order = {"rouge": 0, "orange": 1, "jaune": 2}
+    alerts.sort(key=lambda a: order.get(a["level"], 9))
+    return alerts
+
+
+def _section_alerts(alerts: list[dict]) -> str:
+    if not alerts:
+        return ""
+
+    cards = ""
+    for a in alerts:
+        cards += (
+            f'<div style="background:{a["bg"]}; border-left:5px solid {a["color"]}; '
+            f'border-radius:6px; padding:12px 16px; margin:8px 0;">'
+            f'<strong style="color:{a["color"]}">{a["icon"]} {_esc(a["title"])}</strong>'
+            f'<br><small>{_esc(a["detail"])}</small></div>'
+        )
+
+    return f"""<h2 style="color:#e74c3c">Alertes patrimoniales</h2>
+<p>{len(alerts)} alerte(s) detectee(s).</p>
+{cards}"""
+
+
+# ---------------------------------------------------------------------------
+# Executive summary
+# ---------------------------------------------------------------------------
+
+def _section_summary(
+    run: PipelineRun,
+    all_entities: list,
+    all_matches: list,
+    alerts: list[dict],
+) -> str:
+    """Executive summary block for archivists."""
+    n_lots = len(run.lots)
+    n_entities = len(all_entities)
+    n_matches = len(all_matches)
+    n_signals = len(run.weak_signals)
+    n_alerts = len(alerts)
+
+    # Find most notable lots (most entities)
+    lot_entity_counts: Counter[str] = Counter()
+    for a in run.analyses:
+        lot_entity_counts[a.lot.title] += len(a.entities)
+
+    top_lots_lines = ""
+    for title, count in lot_entity_counts.most_common(3):
+        top_lots_lines += (
+            f"<li><strong>{_esc(title[:80])}</strong> "
+            f"&mdash; {count} entite(s)</li>"
+        )
+
+    # Find lots with highest estimations
+    top_est_lines = ""
+    lots_with_est = [
+        l for l in run.lots if l.estimation_max and l.estimation_max > 0
+    ]
+    lots_with_est.sort(key=lambda l: l.estimation_max or 0, reverse=True)
+    for lot in lots_with_est[:3]:
+        top_est_lines += (
+            f"<li><strong>{_esc(lot.title[:80])}</strong> "
+            f"&mdash; {lot.estimation_max:,.0f} EUR</li>"
+        )
+
+    notable_section = ""
+    if top_lots_lines:
+        notable_section += (
+            "<p><strong>Lots les plus documentes :</strong></p>"
+            f"<ul>{top_lots_lines}</ul>"
+        )
+    if top_est_lines:
+        notable_section += (
+            "<p><strong>Estimations les plus elevees :</strong></p>"
+            f"<ul>{top_est_lines}</ul>"
+        )
+
+    alert_note = ""
+    if n_alerts > 0:
+        alert_note = (
+            f'<p style="color:#e74c3c"><strong>{n_alerts} alerte(s) '
+            f"patrimoniale(s)</strong> detectee(s) — voir ci-dessous.</p>"
+        )
+
+    return f"""<div style="background:#fff; border:2px solid #8b4513; border-radius:8px; padding:20px; margin:20px 0;">
+<h2 style="margin-top:0; color:#8b4513">Resume executif</h2>
+<p>Cette veille a analyse <strong>{n_lots} lot(s)</strong> issus des ventes aux encheres.
+L'extraction automatique a identifie <strong>{n_entities} entite(s)</strong> nommees
+(personnes, lieux, organisations, artefacts), dont <strong>{n_matches} concordance(s)</strong>
+avec les archives publiques (Gallica, data.bnf.fr).
+<strong>{n_signals} signal(aux) faible(s)</strong> ont ete detecte(s) dans le graphe
+de connaissances.</p>
+{alert_note}
+{notable_section}
+</div>"""
+
+
+# ---------------------------------------------------------------------------
+# Main report generator
+# ---------------------------------------------------------------------------
+
 def generate_report(
     run: PipelineRun,
     output_dir: str = "outputs/reports",
+    mode: Optional[str] = None,
+    llm_active: bool = False,
 ) -> str:
     """Generate HTML report from pipeline run results.
 
     Returns path to generated HTML file.
     """
     os.makedirs(output_dir, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now = datetime.now()
+    timestamp = now.strftime("%Y%m%d_%H%M%S")
     path = os.path.join(output_dir, f"rapport_{timestamp}.html")
 
     # Gather stats
@@ -44,7 +232,14 @@ def generate_report(
         all_triples.extend(a.triples)
         all_matches.extend(a.archive_matches)
 
-    html = f"""<!DOCTYPE html>
+    # Detect heritage alerts
+    alerts = _detect_alerts(run)
+
+    # Metadata for footer
+    mode_label = mode or "demo"
+    llm_label = "actif" if llm_active else "inactif"
+
+    report_html = f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -85,8 +280,12 @@ footer {{ margin-top: 40px; padding-top: 15px; border-top: 2px solid var(--borde
 <div class="container">
 
 <h1>Rapport de Veille Archivistique
-<small>{run.run_id} | {_date_fr(datetime.now())}</small>
+<small>{_esc(run.run_id)} | {_date_fr(now)}</small>
 </h1>
+
+{_section_alerts(alerts)}
+
+{_section_summary(run, all_entities, all_matches, alerts)}
 
 <div class="stats">
 <div class="stat"><div class="n">{len(run.lots)}</div><div class="l">Lots surveill\u00e9s</div></div>
@@ -103,15 +302,20 @@ footer {{ margin-top: 40px; padding-top: 15px; border-top: 2px solid var(--borde
 {_section_graph(run.graph_html_path)}
 
 <footer>
-Rapport g\u00e9n\u00e9r\u00e9 par <strong>Sentinelle Archivistique</strong> \u2014 veille patrimoniale multi-agents.<br>
-{_date_fr(datetime.now())}.
+<p>Rapport g\u00e9n\u00e9r\u00e9 par <strong>Sentinelle Archivistique</strong> v{__version__} \u2014 veille patrimoniale multi-agents.</p>
+<p>Mode : {_esc(mode_label)} | LLM : {llm_label} | G\u00e9n\u00e9r\u00e9 le {_date_fr(now)} \u00e0 {now.strftime("%H:%M")}.</p>
+<p style="margin-top:12px; font-size:0.92em; color:#666; text-align:left; max-width:800px; margin-left:auto; margin-right:auto;">
+<strong>Rappel juridique :</strong> Les objets class\u00e9s ou inscrits au titre des Monuments Historiques
+sont soumis au droit de pr\u00e9emption de l\u2019\u00c9tat (art. L.&nbsp;123-1 du Code du patrimoine).
+Les archives publiques sont inalienables et imprescriptibles (art. L.&nbsp;212-1 du Code du patrimoine).
+</p>
 </footer>
 </div>
 </body>
 </html>"""
 
     with open(path, "w", encoding="utf-8") as f:
-        f.write(html)
+        f.write(report_html)
 
     return path
 
@@ -121,20 +325,24 @@ def _section_lots(run: PipelineRun) -> str:
         return '<h2>1. Lots surveill\u00e9s</h2><p style="color:#888;text-align:center">Aucun lot.</p>'
 
     rows = ""
+    dash = "\u2014"
     for lot in run.lots:
-        est = "\u2014"
+        est = dash
         if lot.estimation_min and lot.estimation_max:
             est = f"{lot.estimation_min:,.0f} \u2013 {lot.estimation_max:,.0f} \u20ac"
 
+        title_esc = _esc(lot.title)
+        url_esc = _esc(lot.source_url)
         title_html = (
-            f'<a href="{lot.source_url}">{lot.title}</a>' if lot.source_url else lot.title
+            f'<a href="{url_esc}">{title_esc}</a>' if lot.source_url else title_esc
         )
-        desc = lot.description[:120] + "\u2026" if len(lot.description) > 120 else lot.description
+        raw_desc = lot.description[:120] + "\u2026" if len(lot.description) > 120 else lot.description
+        desc = _esc(raw_desc)
 
         rows += (
             f"<tr><td>{title_html}</td><td>{desc}</td>"
-            f"<td>{est}</td><td>{lot.location or '—'}</td>"
-            f"<td>{lot.source_site}</td></tr>"
+            f"<td>{est}</td><td>{_esc(lot.location or dash)}</td>"
+            f"<td>{_esc(lot.source_site)}</td></tr>"
         )
 
     return f"""<h2>1. Lots surveill\u00e9s</h2>
@@ -163,9 +371,9 @@ def _section_entities(
         seen.add(key)
         llm_badge = " \u2713" if e.verified_by_llm else ""
         rows += (
-            f"<tr><td>{e.text}</td>"
-            f"<td><span class='tag tag-{e.type.value}'>{e.type.value}</span></td>"
-            f"<td>{e.cidoc_class.value}</td>"
+            f"<tr><td>{_esc(e.text)}</td>"
+            f"<td><span class='tag tag-{_esc(e.type.value)}'>{_esc(e.type.value)}</span></td>"
+            f"<td>{_esc(e.cidoc_class.value)}</td>"
             f"<td>{e.confidence:.0%}{llm_badge}</td></tr>"
         )
 
@@ -176,7 +384,7 @@ def _section_entities(
     for etype, count in type_counts.most_common():
         cidoc = ENTITY_TO_CIDOC.get(etype, "\u2014")
         cidoc_val = cidoc.value if hasattr(cidoc, "value") else str(cidoc)
-        cidoc_map_rows += f"<tr><td>{etype}</td><td>{cidoc_val}</td><td>{count}</td></tr>"
+        cidoc_map_rows += f"<tr><td>{_esc(etype)}</td><td>{_esc(cidoc_val)}</td><td>{count}</td></tr>"
 
     return f"""<h2>2. Entit\u00e9s identifi\u00e9es</h2>
 <p>{len(seen)} entit\u00e9s uniques.</p>
@@ -198,8 +406,8 @@ def _section_triples(triples: list) -> str:
     rows = ""
     for t in triples[:50]:
         rows += (
-            f"<tr><td>{t.subject}</td><td>{t.predicate}</td>"
-            f"<td>{t.object}</td><td>{t.confidence:.0%}</td></tr>"
+            f"<tr><td>{_esc(t.subject)}</td><td>{_esc(t.predicate)}</td>"
+            f"<td>{_esc(t.object)}</td><td>{t.confidence:.0%}</td></tr>"
         )
 
     more = (
@@ -223,21 +431,27 @@ def _section_matches(matches: list) -> str:
 
     cards = ""
     for m in matches:
-        link = f'<a href="{m.url}">Voir sur {m.archive_name}</a>' if m.url else ""
-        creator = f"<br>Auteur: {m.archive_creator}" if m.archive_creator else ""
-        ark = f"<br>ARK: <code>{m.ark_id}</code>" if m.ark_id else ""
-        # data.bnf.fr enrichment
+        url_esc = _esc(m.url)
+        link = (
+            f'<a href="{url_esc}">Voir sur {_esc(m.archive_name)}</a>'
+            if m.url else ""
+        )
+        creator = (
+            f"<br>Auteur: {_esc(m.archive_creator)}" if m.archive_creator else ""
+        )
+        ark = f"<br>ARK: <code>{_esc(m.ark_id)}</code>" if m.ark_id else ""
         authority = ""
-        if hasattr(m, "authority_uri") and m.authority_uri:
-            authority = f'<br>URI: <a href="{m.authority_uri}">{m.authority_uri}</a>'
+        if m.authority_uri:
+            uri_esc = _esc(m.authority_uri)
+            authority = f'<br>URI: <a href="{uri_esc}">{uri_esc}</a>'
         dates = ""
-        if hasattr(m, "birth_year") and m.birth_year:
-            death = getattr(m, "death_year", "?")
-            dates = f"<br>Dates: {m.birth_year}-{death}"
+        if m.birth_year:
+            death = m.death_year or "?"
+            dates = f"<br>Dates: {_esc(m.birth_year)}-{_esc(str(death))}"
         cards += f"""<div class="match">
 <span class="score">{m.match_score:.0%}</span>
-<strong>{m.archive_title}</strong><br>
-<small>{m.archive_name}</small>
+<strong>{_esc(m.archive_title)}</strong><br>
+<small>{_esc(m.archive_name)}</small>
 {creator}{dates}
 {ark}{authority}
 <br>{link}
@@ -255,11 +469,11 @@ def _section_signals(signals: list) -> str:
 
     items = ""
     for s in signals:
-        entities_str = ", ".join(s.entities[:8])
+        entities_str = ", ".join(_esc(e) for e in s.entities[:8])
         if len(s.entities) > 8:
             entities_str += f" \u2026 (+{len(s.entities) - 8})"
         items += (
-            f'<div class="signal"><strong>{s.description}</strong>'
+            f'<div class="signal"><strong>{_esc(s.description)}</strong>'
             f"<br><small>{entities_str}</small></div>"
         )
 
@@ -281,12 +495,12 @@ def _section_graph(graph_path: str | None) -> str:
             shutil.copy2(graph_path, graph_copy)
 
         return f"""<h2>7. Graphe de connaissances</h2>
-<p>Visualisation interactive des entités, documents et correspondances archivistiques.</p>
+<p>Visualisation interactive des entit\u00e9s, documents et correspondances archivistiques.</p>
 <div style="border:1px solid #d4c5a9; border-radius:6px; overflow:hidden; margin:12px 0;">
 <iframe src="knowledge_graph.html" style="width:100%; height:600px; border:none;" title="Graphe"></iframe>
 </div>
-<p><small><a href="knowledge_graph.html">Ouvrir en plein écran</a></small></p>"""
+<p><small><a href="knowledge_graph.html">Ouvrir en plein \u00e9cran</a></small></p>"""
     except Exception:
         abs_path = os.path.abspath(graph_path)
         return f"""<h2>7. Graphe de connaissances</h2>
-<p><a href="file://{abs_path}">Ouvrir le graphe interactif</a></p>"""
+<p><a href="file://{_esc(abs_path)}">Ouvrir le graphe interactif</a></p>"""

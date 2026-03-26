@@ -40,32 +40,3 @@ def load_config(config_path: str) -> Dict[str, Any]:
     except Exception as e:
         logger.error(f"Error loading configuration: {e}")
         raise
-
-
-def load_all_configs(config_dir: str = "config") -> Dict[str, Any]:
-    """
-    Load all YAML files from configuration directory
-
-    Args:
-        config_dir: Path to configuration directory
-
-    Returns:
-        Merged configuration dictionary
-    """
-    config_path = Path(config_dir)
-
-    if not config_path.exists():
-        logger.warning(f"Configuration directory not found: {config_dir}")
-        return {}
-
-    merged_config = {}
-
-    for yaml_file in config_path.glob("*.yaml"):
-        logger.info(f"Loading {yaml_file.name}")
-        config = load_config(str(yaml_file))
-
-        # Merge into overall config
-        key = yaml_file.stem
-        merged_config[key] = config
-
-    return merged_config
