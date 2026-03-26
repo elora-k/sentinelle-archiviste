@@ -6,6 +6,9 @@ collecteur:
   # Main extraction prompt for ScrapeGraphAI
   extraction_prompt: |
     Extract structured information from this auction lot page.
+    Focus on items of cultural heritage interest: artworks, historical buildings,
+    antique furniture, sculptures, paintings, architectural elements, manuscripts,
+    and any objects related to patrimoine culturel.
 
     Return ONLY valid JSON with these exact fields (no markdown, no extra text):
     {

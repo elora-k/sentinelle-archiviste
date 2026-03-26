@@ -1,0 +1,35 @@
+# Sentinelle Archivistique — All-in-one app dependencies
+# Streamlit + NER + Scraping + Graph + Report
+
+# Frontend
+streamlit>=1.40.0,<2.0.0
+streamlit-option-menu>=0.3.0,<1.0.0
+pandas>=2.2.0,<3.0.0
+
+# NER
+spacy>=3.7.0,<4.0.0
+
+# Knowledge Graph
+networkx>=3.2,<4.0.0
+pyvis>=0.3.2,<1.0.0
+
+# Scraping
+httpx>=0.25.0,<1.0.0
+beautifulsoup4>=4.12.0,<5.0.0
+
+# Archive APIs
+requests>=2.32.0,<3.0.0
+xmltodict>=0.14.0,<1.0.0
+
+# Data/Config
+pydantic>=2.10.0,<3.0.0
+pydantic-settings>=2.6.0,<3.0.0
+pyyaml>=6.0,<7.0.0
+python-dotenv>=1.0.0,<2.0.0
+
+# Utils
+rich>=13.9.0,<15.0.0
+structlog>=24.4.0,<26.0.0
+
+# Storage
+aiosqlite>=0.20.0,<1.0.0

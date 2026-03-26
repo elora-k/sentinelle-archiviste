@@ -135,7 +135,7 @@ setup-env:
 	@echo "🔧 Setting up environment..."
 	test -f .env || cp .env.example .env
 	mkdir -p data/models data/raw data/processed data/checkpoints data/human_feedback
-	mkdir -p outputs/graphs outputs/entities outputs/reconciliations outputs/transcriptions
+	mkdir -p outputs/graphs outputs/entities outputs/reconciliations outputs/transcriptions outputs/reports
 	mkdir -p logs
 	@echo "✅ Environment setup complete"
 	@echo "⚠️  Please copy .env.example to .env and update settings"

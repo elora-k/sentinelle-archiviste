@@ -19,18 +19,34 @@ collecteur:
     rate_limit: 1  # requests per second
     timeout: 30
     search_path: "/ventes-aux-encheres"
-    search_params:
-      category: "livres-manuscrits"
-      sort: "newest"
+    categories:
+      - "art-objets"
+      - "mobilier-objets-art"
+      - "tableaux"
+      - "livres-manuscrits"
+    keywords:
+      - "patrimoine"
+      - "monument historique"
+      - "oeuvre art"
+      - "batiment ancien"
     headless: true
     extract_timeout: 10
 
   drouot:
-    enabled: false  # Enable once implemented
-    base_url: "https://www.drouot.com"
+    enabled: true
+    base_url: "https://drouot.com"
     rate_limit: 1
     timeout: 30
-    estimate_path: "/Estimations"
+    keywords:
+      - "tableau ancien patrimoine"
+      - "mobilier objets art"
+      - "manuscrit autographe"
+
+  gazette_drouot:
+    enabled: true
+    base_url: "https://www.gazette-drouot.com"
+    max_sales: 3  # Number of upcoming sales to check
+    max_lots_per_sale: 50
 
 # HTR Agent - Handwritten Text Recognition
 htr:
@@ -58,7 +74,7 @@ htr:
 # NER Agent - Named Entity Recognition
 ner:
   # spaCy model for base NER
-  spacy_model: "fr_core_news_lg"
+  spacy_model: "fr_core_news_sm"
   confidence_threshold: 0.7  # Flag low-confidence entities for review
   max_react_iterations: 4
 
@@ -100,6 +116,7 @@ reconciliation:
   # Matching thresholds
   match_threshold: 0.8  # Minimum match score to report
   max_results_per_source: 10
+  max_react_iterations: 3
 
   # Gallica (BnF) configuration
   gallica:
@@ -117,6 +134,11 @@ reconciliation:
     boost_titles: true
     title_weight: 2.0
 
+  bnf_sparql:
+    enabled: true
+    endpoint: "https://data.bnf.fr/sparql"
+    timeout: 15
+
   francearchives:
     enabled: false  # No public API - requires EAD XML exports
     ead_export_path: "data/external/francearchives_ead"
@@ -124,6 +146,9 @@ reconciliation:
 
 # Workflow configuration
 workflow:
+  # Skip HTR for auction lot workflows (text descriptions, not manuscripts)
+  skip_htr: true
+
   # Checkpointing
   checkpoint_db: "data/checkpoints/workflow.db"
   enable_checkpointing: true
@@ -131,7 +156,6 @@ workflow:
 
   # Interruption points for human-in-the-loop
   interrupt_before:
-    - "htr_review"
     - "ner_review"
 
   # Retry configuration
@@ -183,7 +207,7 @@ human_loop:
   ui_framework: "rich"  # Text-based UI with Rich
 
   # Validation thresholds
-  require_htr_review: true
+  require_htr_review: false
   require_ner_review: true
 
   # Feedback collection
@@ -193,3 +217,10 @@ human_loop:
   # Active learning
   enable_active_learning: true
   min_corrections_for_retraining: 10
+
+# Report configuration
+report:
+  output_dir: "outputs/reports"
+  language: "fr"
+  include_graph_visualization: true
+  include_weak_signals: true
