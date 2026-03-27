@@ -402,110 +402,160 @@ class Collecteur:
             logger.error(f"Fetch failed for {url}: {e}")
         return None
 
-    def _parse_drouot_html(self, html: str) -> list[AuctionLot]:
-        """Parse Drouot search results — extracts lots from SSR HTML.
+    # French month name → month number
+    _MOIS_FR = {
+        "janvier": 1, "février": 2, "mars": 3, "avril": 4,
+        "mai": 5, "juin": 6, "juillet": 7, "août": 8,
+        "septembre": 9, "octobre": 10, "novembre": 11, "décembre": 12,
+    }
 
-        Drouot uses Tailwind CSS. Lots appear as blocks with:
-        - A lot number + title (e.g. "26 - Mathieu-Ignace Van Brée...")
-        - An estimation (e.g. "Estimation50 000 - 60 000 €")
+    def _parse_drouot_html(self, html: str) -> list[AuctionLot]:
+        """Parse Drouot search results using div[id^=lot-] containers.
+
+        Each lot has:
+        - div[id="lot-{id}"] — container
+        - a[href] — lot page link
+        - h3 — "N° - Title, description, dimensions"
+        - div.text-gray-400.mt-4 — sale date (e.g. "live27 mars | 15:30")
+        - p.text-paragraph-price-xs — estimation ("6 000 - 8 000 €" or "Aucune")
         """
         soup = BeautifulSoup(html, "html.parser")
         lots = []
+        seen_ids: set[str] = set()
 
-        # Find all text blocks containing "Estimation" pattern
-        # Handles: "Estimation50 000 - 60 000 €", "Estimation : 50 000 - 60 000 €",
-        #          "Estimation 50.000 - 60.000 €", "Estimation 50 000 EUR"
-        estimation_pattern = re.compile(
-            r'(\d+)\s*[-–]\s*(.+?)'
-            r'Estimation\s*:?\s*([\d\s.]+)\s*[-–]\s*([\d\s.]+)\s*(?:€|EUR)',
-            re.DOTALL,
-        )
+        lot_divs = soup.find_all("div", id=re.compile(r"^lot-\d+"))
 
-        # Walk through all elements that contain estimation text
-        for el in soup.find_all(string=re.compile(r'Estimation')):
+        for div in lot_divs:
             try:
-                # Go up to find the full card container
-                card = el.parent
-                for _ in range(6):
-                    if card and card.parent:
-                        card = card.parent
-                    else:
-                        break
-
-                if not card:
+                raw_id = div.get("id", "").replace("lot-", "")
+                lot_id = f"DR-{raw_id}"
+                if lot_id in seen_ids:
                     continue
 
-                card_text = card.get_text(separator=" ", strip=True)
+                # Link
+                link_el = div.find("a", href=True)
+                href = link_el["href"] if link_el else ""
+                url = (
+                    f"https://drouot.com{href}"
+                    if href and not href.startswith("http")
+                    else href
+                )
 
-                # Extract lot number + title + estimation
-                match = estimation_pattern.search(card_text)
-                if match:
-                    lot_num = match.group(1).strip()
-                    title = match.group(2).strip().rstrip(" -,")
-                    est_min_str = match.group(3).strip().replace(".", "").replace(" ", "")
-                    est_max_str = match.group(4).strip().replace(".", "").replace(" ", "")
+                # Title + description from h3
+                h3 = div.find("h3")
+                h3_text = h3.get_text(strip=True) if h3 else ""
+                if not h3_text or len(h3_text) < 5:
+                    continue
 
-                    est_min = float(est_min_str) if est_min_str.isdigit() else None
-                    est_max = float(est_max_str) if est_max_str.isdigit() else None
+                # Use Drouot's internal raw_id as unique lot_id (avoids lot-number collisions)
+                lot_id = f"DR-{raw_id}"
+                # Strip lot number prefix "699 - " or "82 - " from display title
+                lot_num_match = re.match(r"^(\d+)\s*[-–]\s*", h3_text)
+                title_full = h3_text[lot_num_match.end():].strip() if lot_num_match else h3_text
 
-                    if not title or len(title) < 5:
-                        continue
+                # Split title (first sentence) vs description (rest)
+                # The h3 often contains "Title, medium, condition, dimensions"
+                # Use first comma-separated segment as title if long enough
+                parts = title_full.split(",", 1)
+                if len(parts) == 2 and len(parts[0]) >= 10:
+                    title = parts[0].strip()
+                    description = title_full  # keep full text as description
+                else:
+                    title = title_full[:200]
+                    description = title_full
 
-                    # Extract link
-                    link_el = card.select_one("a[href]")
-                    link = ""
-                    if link_el and link_el.get("href"):
-                        href = link_el["href"]
-                        link = href if href.startswith("http") else f"https://drouot.com{href}"
+                # Date
+                auction_date = None
+                date_el = div.find(
+                    "div",
+                    class_=lambda c: c and "text-gray-400" in c and "mt-4" in c,
+                )
+                if date_el:
+                    date_text = date_el.get_text(strip=True)
+                    auction_date = self._parse_drouot_date(date_text)
 
-                    lot_id = f"DR-{lot_num}"
+                # Estimation — find <p> whose class list contains "text-paragraph-price"
+                est_min, est_max = None, None
+                for p in div.find_all("p"):
+                    cls = " ".join(p.get("class") or [])
+                    if "text-paragraph-price" in cls:
+                        est_min, est_max = self._parse_estimation(
+                            p.get_text(strip=True)
+                        )
+                        break
 
-                    lots.append(AuctionLot(
-                        lot_id=lot_id,
-                        title=title[:300],
-                        description=title,  # Drouot search doesn't show full description
-                        estimation_min=est_min,
-                        estimation_max=est_max,
-                        source_url=link,
-                        source_site="drouot",
-                    ))
-            except Exception:
-                continue
+                lots.append(AuctionLot(
+                    lot_id=lot_id,
+                    title=title[:300],
+                    description=description[:1000],
+                    estimation_min=est_min,
+                    estimation_max=est_max,
+                    auction_date=auction_date,
+                    source_url=url,
+                    source_site="drouot",
+                ))
+                seen_ids.add(lot_id)
 
-        # Fallback: simpler pattern for lots with only estimation value (no range)
-        simple_pattern = re.compile(
-            r'(\d+)\s*[-–]\s*(.{10,200}?)Estimation\s*:?\s*([\d\s.]+)\s*(?:€|EUR)'
-        )
-        existing_ids = {l.lot_id for l in lots}
-
-        for el in soup.find_all(string=re.compile(r'Estimation')):
-            try:
-                card = el.parent
-                for _ in range(4):
-                    if card and card.parent:
-                        card = card.parent
-                card_text = card.get_text(separator=" ", strip=True) if card else ""
-                match = simple_pattern.search(card_text)
-                if match:
-                    lot_id = f"DR-{match.group(1).strip()}"
-                    if lot_id in existing_ids:
-                        continue
-                    title = match.group(2).strip().rstrip(" -,")
-                    est = match.group(3).strip().replace(".", "").replace(" ", "")
-                    if title and len(title) >= 5:
-                        lots.append(AuctionLot(
-                            lot_id=lot_id,
-                            title=title[:300],
-                            description=title,
-                            estimation_min=float(est) if est.isdigit() else None,
-                            source_url="",
-                            source_site="drouot",
-                        ))
-                        existing_ids.add(lot_id)
             except Exception:
                 continue
 
         return lots
+
+    def _parse_drouot_date(self, date_text: str) -> Optional[str]:
+        """Parse Drouot date text to ISO format.
+
+        Handles: "live27 mars | 15:30", "online Jusqu'au 29 mars | 19:05"
+        """
+        from datetime import date as _date
+        # Extract day + month name
+        m = re.search(
+            r"(\d{1,2})\s+(janvier|février|mars|avril|mai|juin|juillet|août|"
+            r"septembre|octobre|novembre|décembre)",
+            date_text,
+            re.IGNORECASE,
+        )
+        if not m:
+            return None
+        day = int(m.group(1))
+        month = self._MOIS_FR.get(m.group(2).lower())
+        if not month:
+            return None
+        year = _date.today().year
+        # If the month is in the past, assume next year
+        today = _date.today()
+        if month < today.month or (month == today.month and day < today.day):
+            year += 1
+        return f"{year}-{month:02d}-{day:02d}"
+
+    def _parse_estimation(self, price_text: str) -> tuple[Optional[float], Optional[float]]:
+        """Parse French-formatted estimation string.
+
+        Handles: "6 000 - 8 000 €", "300 €", "Aucune", ""
+        French uses narrow no-break space (\\u202f) as thousands separator.
+        """
+        if not price_text or price_text.lower() in {"aucune", "sur demande", "nc"}:
+            return None, None
+
+        # Normalize: remove spaces, narrow-spaces, euros, non-breaking spaces
+        normalized = re.sub(r"[\s\u202f\u00a0\u2009]", "", price_text)
+        normalized = normalized.replace("€", "").replace("EUR", "").strip()
+
+        # Range: "6000-8000"
+        range_match = re.match(r"^([\d,.]+)[-–]([\d,.]+)$", normalized)
+        if range_match:
+            def to_float(s: str) -> Optional[float]:
+                s = s.replace(",", ".").replace(".", "")
+                return float(s) if s.isdigit() else None
+            return to_float(range_match.group(1)), to_float(range_match.group(2))
+
+        # Single value: "300"
+        single_match = re.match(r"^([\d,.]+)$", normalized)
+        if single_match:
+            s = single_match.group(1).replace(",", "").replace(".", "")
+            val = float(s) if s.isdigit() else None
+            return val, val
+
+        return None, None
 
     def _parse_html(self, html: str, site: str, base_url: str) -> list[AuctionLot]:
         """Parse auction page HTML with BeautifulSoup."""

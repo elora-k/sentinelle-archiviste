@@ -65,6 +65,10 @@ NOISE_WORDS = {
     "paire", "paysage", "tableau", "pendule", "sculpture", "buste",
     "toile", "bronze", "marbre", "pierre", "bois", "papier",
     "estimation", "lot", "vente", "enchère", "adjugé",
+    # Furniture / decorative objects (all-caps in Drouot titles)
+    "suite", "fauteuil", "fauteuils", "chaise", "chaises", "table", "bureau",
+    "buffet", "armoire", "commode", "secrétaire", "console", "guéridon",
+    "canapé", "divan", "ottomane", "tabouret", "bergère",
     # English common words (Drouot translates to English)
     "pair", "set", "french", "english", "russian", "undated",
     "oblong", "autograph", "manuscript",
@@ -80,6 +84,12 @@ NOISE_WORDS = {
     # Auction catalog abbreviations
     "l.a.s.", "p.a.s.", "l.a.", "p.a.", "l.s.", "p.s.",
 }
+
+# Multi-word furniture/object patterns that get ALL-CAPS in lot titles
+_FURNITURE_RE = re.compile(
+    r"^(suite\s+de|paire\s+de|ensemble\s+de|lot\s+de|set\s+of|pair\s+of)",
+    re.IGNORECASE,
+)
 
 
 def _is_noise_entity(text: str) -> bool:
@@ -97,8 +107,16 @@ def _is_noise_entity(text: str) -> bool:
     # All caps single word under 4 chars (abbreviations like LIX, DC)
     if text.isupper() and len(text) < 5 and " " not in text:
         return True
-    # Contains ]. or ): (parsing artifacts)
+    # All-caps furniture/object phrases ("SUITE DE SIX FAUTEUILS", "SIX FAUTEUILS")
+    if _FURNITURE_RE.match(t):
+        return True
+    if text.isupper() and any(w in NOISE_WORDS for w in t.split()):
+        return True
+    # Contains ]. or ): or orphaned ) (parsing artifacts)
     if "]." in t or ")." in t or "]. " in t:
+        return True
+    # Orphaned closing parenthesis inside entity (e.g. "Panteléimon) Térentievitch")
+    if ")" in t and "(" not in t:
         return True
     # Very long (> 60 chars) — probably a sentence fragment, not an entity
     if len(t) > 60:
@@ -357,6 +375,13 @@ class Analyste:
             if (e.type == EntityType.ARTIFACT and alpha.isupper() and len(alpha) > 4):
                 e.type = EntityType.PERSON
                 e.cidoc_class = ENTITY_TO_CIDOC.get("PERSON", e.cidoc_class)
+
+            # "Firstname LASTNAME" pattern: contains an all-caps word >3 chars → PERSON
+            if e.type == EntityType.ARTIFACT:
+                caps_words = [w for w in text.split() if w.isupper() and len(w) > 3]
+                if caps_words:
+                    e.type = EntityType.PERSON
+                    e.cidoc_class = ENTITY_TO_CIDOC.get("PERSON", e.cidoc_class)
 
             # Contains name particle (d', de, von, van) + classified as ARTIFACT → PERSON
             if e.type == EntityType.ARTIFACT and PARTICLE_RE.search(text):
