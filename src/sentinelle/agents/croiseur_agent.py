@@ -50,8 +50,8 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
 
     async def reconcile(self, analyses: list[LotAnalysis]) -> list[LotAnalysis]:
         """Add archive matches to each lot analysis — parallel execution."""
-        # Semaphore: max 3 concurrent lot reconciliations (avoids hammering APIs)
-        sem = asyncio.Semaphore(3)
+        # Semaphore: max 5 concurrent lot reconciliations
+        sem = asyncio.Semaphore(5)
         async with httpx.AsyncClient(
             timeout=self.timeout, follow_redirects=True
         ) as client:

@@ -122,7 +122,7 @@ reconciliation:
   gallica:
     enabled: true
     sru_endpoint: "https://gallica.bnf.fr/SRU"
-    timeout: 15
+    timeout: 5
     max_records: 10
 
     # SRU query configuration
@@ -142,7 +142,7 @@ reconciliation:
   pop:
     enabled: true
     endpoint: "https://api.pop.culture.gouv.fr"
-    timeout: 10
+    timeout: 5
     bases:
       - joconde   # Œuvres de musées nationaux
       - palissy   # Objets Monuments Historiques

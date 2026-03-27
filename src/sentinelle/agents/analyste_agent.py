@@ -73,7 +73,7 @@ NOISE_WORDS = {
     "pair", "set", "french", "english", "russian", "undated",
     "oblong", "autograph", "manuscript",
     # Generic labels
-    "november", "circa", "lix", "roy", "desseins",
+    "november", "circa", "lix", "roy", "desseins", "registre",
     # Period/style names (not persons)
     "empire", "restauration", "renaissance", "baroque", "rococo",
     "art nouveau", "art déco", "néoclassique",
@@ -115,6 +115,9 @@ def _is_noise_entity(text: str) -> bool:
     # Contains ]. or ): or orphaned ) (parsing artifacts)
     if "]." in t or ")." in t or "]. " in t:
         return True
+    # Entity spanning a sentence break ("MATHILDE. Mathilde" — two sentences merged)
+    if re.search(r'\.\s+[A-ZÀ-Ü]', text):
+        return True
     # Orphaned closing parenthesis inside entity (e.g. "Panteléimon) Térentievitch")
     if ")" in t and "(" not in t:
         return True
@@ -149,6 +152,21 @@ def _is_noise_entity(text: str) -> bool:
     for prefix in ("aux ", "pair of ", "set of ", "a ", "an ", "the ", "with "):
         if t.startswith(prefix) and len(t.split()) > 2:
             return True
+    # "non X" is always a negation/adjective phrase, not an entity
+    if t.startswith("non "):
+        return True
+    # Starts with a bare particle (de, du, des, le, la) — fragment, not a real entity
+    if re.match(r'^(de|du|des|le|la|les)\s+\w', t) and len(t.split()) <= 3:
+        return True
+    # French adjective nationalities (often misclassified as PERSON)
+    FRENCH_ADJ_NAT = {
+        "normande", "normand", "bretonne", "breton", "lorrain", "lorraine",
+        "alsacien", "alsacienne", "bourguignon", "bourguignonne", "provençal",
+        "provençale", "gascon", "gasconne", "picard", "picarde",
+        "française", "français", "anglaise", "anglais",
+    }
+    if t in FRENCH_ADJ_NAT:
+        return True
     return False
 
 # CIDOC-CRM relationship patterns: (type1, type2) → predicate
@@ -408,6 +426,11 @@ class Analyste:
                 e.type = EntityType.ORG
                 e.cidoc_class = ENTITY_TO_CIDOC.get("ORG", e.cidoc_class)
 
+            # "Commune de X", "Ville de X", "Département de X" → ORG (administrative entity)
+            if re.match(r'^(commune|ville|département|arrondissement|mairie)\s+de\s+', text, re.IGNORECASE):
+                e.type = EntityType.ORG
+                e.cidoc_class = ENTITY_TO_CIDOC.get("ORG", e.cidoc_class)
+
             # "Monuments Historiques" → ORG
             INSTITUTION_KW = {"monuments historiques", "archives nationales",
                               "archives départementales", "bibliothèque nationale",
@@ -422,6 +445,19 @@ class Analyste:
             if any(kw in text.lower() for kw in ARTIFACT_KW):
                 e.type = EntityType.ARTIFACT
                 e.cidoc_class = ENTITY_TO_CIDOC.get("ARTIFACT", e.cidoc_class)
+
+            # "Campagne de X", "Siège de X", "Bataille de X" → EVENT
+            if re.match(r'^(campagne|siège|bataille|expédition|guerre)\s+', text, re.IGNORECASE):
+                e.type = EntityType.EVENT
+                e.cidoc_class = ENTITY_TO_CIDOC.get("EVENT", e.cidoc_class)
+
+            # PLACE classified as PERSON if it's a single word starting lowercase (spaCy error on Cyrillic/Slavic names)
+            # Names like "Dufart" classified as PLACE → reclassify if no geographic context
+            if (e.type == EntityType.PLACE and not any(
+                geo in text.lower() for geo in ["rue ", "boulevard", "avenue", "mont", "lac", "mer ", "île"]
+            ) and len(text.split()) == 1 and text[0].isupper() and len(text) > 3):
+                # Could be a proper name misclassified — keep as PLACE but lower confidence
+                e.confidence = min(e.confidence, 0.6)
 
         return entities
 
