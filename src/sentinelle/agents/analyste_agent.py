@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import sys
 from typing import Optional
 
 import spacy
@@ -143,6 +144,19 @@ RELATIONSHIP_PATTERNS = {
     (EntityType.ARTIFACT, EntityType.PERSON): "P51_has_former_or_current_owner",
 }
 
+# Provenance extraction patterns
+_PROVENANCE_RE = re.compile(
+    r"[Pp]rovenance\s*[:\-]\s*([A-ZÀ-Ü][^.;]+?)(?:\.|;|\n|$)"
+)
+_SUCCESSION_RE = re.compile(
+    r"(?:succession|descendance)\s+(?:de\s+)?(?:la\s+famil+e\s+)?([A-ZÀ-Ü][\wÀ-ÿ\-' ]{2,40}?)(?:\s*[,.]|$)",
+    re.IGNORECASE,
+)
+_COLLECTION_PROV_RE = re.compile(
+    r"(?:ancienne\s+)?collection\s+([A-ZÀ-Ü][\wÀ-ÿ\-' ]{2,30}?)(?:\s*[,.]|\s+(?:vendue|dispersée|de (?:M\.|M\s|monsieur))|$)",
+    re.IGNORECASE,
+)
+
 
 class Analyste:
     """Extract and classify entities from auction lot descriptions."""
@@ -164,7 +178,7 @@ class Analyste:
         except OSError:
             import subprocess
             logger.info(f"Downloading {self.model_name}...")
-            subprocess.check_call(["python", "-m", "spacy", "download", self.model_name])
+            subprocess.check_call([sys.executable, "-m", "spacy", "download", self.model_name])
             self.nlp = spacy.load(self.model_name)
 
     def analyze(self, lot: AuctionLot) -> LotAnalysis:
@@ -182,12 +196,18 @@ class Analyste:
         # Post-process: fix misclassifications
         entities = self._reclassify_entities(entities, source_text=text)
 
+        # Step 1b: Extract provenance entities via regex
+        entities = self._extract_provenance_entities(entities, text)
+
         # Step 2: LLM verification (if available)
         if self.llm and self.llm.available:
             entities = self._verify_with_llm(entities, text)
 
         # Step 3: Infer CIDOC-CRM relationships
         triples = self._infer_relationships(entities, text)
+
+        # Step 3b: Add E10_Transfer_of_Custody triple for the sale itself
+        triples.extend(self._infer_transfer_of_custody(lot, entities))
 
         # Step 4: LLM validation of relations (if available)
         if self.llm and self.llm.available and triples:
@@ -379,6 +399,83 @@ class Analyste:
                 e.cidoc_class = ENTITY_TO_CIDOC.get("ARTIFACT", e.cidoc_class)
 
         return entities
+
+    def _extract_provenance_entities(
+        self, entities: list[NamedEntity], text: str
+    ) -> list[NamedEntity]:
+        """Extract provenance references via regex (not caught by spaCy)."""
+        existing = {e.text.lower() for e in entities}
+        new_entities: list[NamedEntity] = []
+
+        patterns = [
+            (_PROVENANCE_RE, EntityType.PERSON),
+            (_SUCCESSION_RE, EntityType.PERSON),
+            (_COLLECTION_PROV_RE, EntityType.PERSON),
+        ]
+
+        for pat, etype in patterns:
+            for m in pat.finditer(text):
+                raw = m.group(1).strip().rstrip("., ")
+                if not raw or len(raw) < 3 or len(raw) > 60:
+                    continue
+                if raw.lower() in existing or _is_noise_entity(raw):
+                    continue
+                cidoc = ENTITY_TO_CIDOC.get(etype.value, CIDOCClass.E21_PERSON)
+                new_entities.append(NamedEntity(
+                    text=raw,
+                    type=etype,
+                    cidoc_class=cidoc,
+                    confidence=0.75,
+                    start_char=m.start(1),
+                    end_char=m.end(1),
+                ))
+                existing.add(raw.lower())
+
+        return entities + new_entities
+
+    def _infer_transfer_of_custody(
+        self, lot: AuctionLot, entities: list[NamedEntity]
+    ) -> list[CIDOCTriple]:
+        """Add E10_Transfer_of_Custody triple for the auction sale event."""
+        triples = []
+
+        # The sale itself: lot → E10_Transfer_of_Custody
+        sale_label = f"Vente {lot.source_site} {lot.auction_date or ''}".strip()
+
+        # P30_transferred_custody_of: sale → lot title
+        triples.append(CIDOCTriple(
+            subject=sale_label,
+            subject_class="E10_Transfer_of_Custody",
+            predicate="P30_transferred_custody_of",
+            object=lot.title[:80],
+            object_class="E22_Human-Made_Object",
+            confidence=0.9,
+        ))
+
+        # P7_took_place_at: sale → location (if known)
+        if lot.location:
+            triples.append(CIDOCTriple(
+                subject=sale_label,
+                subject_class="E10_Transfer_of_Custody",
+                predicate="P7_took_place_at",
+                object=lot.location,
+                object_class="E53_Place",
+                confidence=0.85,
+            ))
+
+        # P14_carried_out_by: sale → auction house
+        house = lot.source_site.replace("_", " ").title()
+        if house:
+            triples.append(CIDOCTriple(
+                subject=sale_label,
+                subject_class="E10_Transfer_of_Custody",
+                predicate="P14_carried_out_by",
+                object=house,
+                object_class="E74_Group",
+                confidence=0.9,
+            ))
+
+        return triples
 
     def _detect_language(self, text: str) -> str:
         """Simple language detection heuristic."""

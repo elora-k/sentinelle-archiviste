@@ -86,7 +86,7 @@ def review_latest_run() -> dict:
 
         config = load_config("config/agents.yaml")
         pipeline = Pipeline(config, use_llm=False)
-        result = asyncio.run(pipeline.run(demo=True))
+        result = asyncio.run(asyncio.wait_for(pipeline.run(demo=True), timeout=180))
 
         # NER quality analysis
         all_entities = []

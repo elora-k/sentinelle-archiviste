@@ -16,6 +16,8 @@ class AuctionLot(BaseModel):
     estimation_max: Optional[float] = None
     location: Optional[str] = None
     auction_date: Optional[str] = None
+    days_until_sale: Optional[int] = None  # computed from auction_date
+    urgency_level: Optional[str] = None  # "red" (<7j), "orange" (7-14j), "green" (>14j), "past"
     image_urls: list[str] = Field(default_factory=list)
     source_url: str = ""
     source_site: str = ""  # "interencheres", "drouot"
@@ -38,6 +40,8 @@ class CIDOCClass(str, Enum):
     E5_EVENT = "E5_Event"
     E52_TIMESPAN = "E52_Time-Span"
     E22_OBJECT = "E22_Human-Made_Object"
+    E10_TRANSFER = "E10_Transfer_of_Custody"
+    E78_HOLDING = "E78_Curated_Holding"
 
 
 ENTITY_TO_CIDOC: dict[str, CIDOCClass] = {

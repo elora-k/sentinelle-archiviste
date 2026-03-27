@@ -139,6 +139,14 @@ reconciliation:
     endpoint: "https://data.bnf.fr/sparql"
     timeout: 15
 
+  pop:
+    enabled: true
+    endpoint: "https://api.pop.culture.gouv.fr"
+    timeout: 10
+    bases:
+      - joconde   # Œuvres de musées nationaux
+      - palissy   # Objets Monuments Historiques
+
   francearchives:
     enabled: false  # No public API - requires EAD XML exports
     ead_export_path: "data/external/francearchives_ead"

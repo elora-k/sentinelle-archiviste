@@ -50,8 +50,40 @@ def _detect_alerts(run: PipelineRun) -> list[dict]:
     alerts: list[dict] = []
 
     for lot in run.lots:
-        haystack = f"{lot.title} {lot.description}".lower()
         raw = f"{lot.title} {lot.description}"
+
+        # Preemption urgency (red = <7j, orange = 7-14j)
+        if lot.urgency_level == "red" and lot.days_until_sale is not None:
+            alerts.append({
+                "level": "rouge",
+                "color": "#e74c3c",
+                "bg": "#fdecea",
+                "icon": "\u23f0",
+                "title": (
+                    f"URGENCE PREEMPTION — {lot.days_until_sale}j : {lot.title[:70]}"
+                ),
+                "detail": (
+                    f"Vente dans {lot.days_until_sale} jour(s). "
+                    "Droit de preemption : action immediate requise "
+                    "(note DRAC → ministere)."
+                ),
+                "lot_id": lot.lot_id,
+            })
+        elif lot.urgency_level == "orange" and lot.days_until_sale is not None:
+            alerts.append({
+                "level": "orange",
+                "color": "#f39c12",
+                "bg": "#fef9e7",
+                "icon": "\u23f3",
+                "title": (
+                    f"Preemption — {lot.days_until_sale}j : {lot.title[:70]}"
+                ),
+                "detail": (
+                    f"Vente dans {lot.days_until_sale} jours. "
+                    "Fenetre de preemption : preparer la note argumentee."
+                ),
+                "lot_id": lot.lot_id,
+            })
 
         # MH alert (red)
         if _KW_MH.search(raw):
@@ -141,6 +173,7 @@ def _section_summary(
     n_matches = len(all_matches)
     n_signals = len(run.weak_signals)
     n_alerts = len(alerts)
+    n_urgent = sum(1 for l in run.lots if l.urgency_level in ("red", "orange"))
 
     # Find most notable lots (most entities)
     lot_entity_counts: Counter[str] = Counter()
@@ -179,10 +212,15 @@ def _section_summary(
         )
 
     alert_note = ""
+    if n_urgent > 0:
+        alert_note += (
+            f'<p style="color:#e74c3c"><strong>\u23f0 {n_urgent} lot(s) en '
+            f"fen\u00eatre de pr\u00e9emption</strong> — action requise, voir calendrier ci-dessous.</p>"
+        )
     if n_alerts > 0:
-        alert_note = (
+        alert_note += (
             f'<p style="color:#e74c3c"><strong>{n_alerts} alerte(s) '
-            f"patrimoniale(s)</strong> detectee(s) — voir ci-dessous.</p>"
+            f"patrimoniale(s)</strong> d\u00e9tect\u00e9e(s) — voir ci-dessous.</p>"
         )
 
     return f"""<div style="background:#fff; border:2px solid #8b4513; border-radius:8px; padding:20px; margin:20px 0;">
@@ -294,6 +332,7 @@ footer {{ margin-top: 40px; padding-top: 15px; border-top: 2px solid var(--borde
 <div class="stat"><div class="n">{len(all_matches)}</div><div class="l">Concordances</div></div>
 </div>
 
+{_section_preemption(run)}
 {_section_lots(run)}
 {_section_entities(all_entities, type_counts, cidoc_counts)}
 {_section_triples(all_triples)}
@@ -320,6 +359,68 @@ Les archives publiques sont inalienables et imprescriptibles (art. L.&nbsp;212-1
     return path
 
 
+_URGENCY_STYLE = {
+    "red":    ("rouge",  "#e74c3c", "#fdecea", "\u23f0"),
+    "orange": ("orange", "#f39c12", "#fef9e7", "\u23f3"),
+    "green":  ("vert",   "#27ae60", "#eafaf1", "\u2705"),
+    "past":   ("pass\u00e9", "#999", "#f5f5f5", "\u23f1\ufe0f"),
+}
+
+
+def _urgency_badge(lot) -> str:
+    if lot.urgency_level is None or lot.days_until_sale is None:
+        return "\u2014"
+    label, color, _, icon = _URGENCY_STYLE.get(
+        lot.urgency_level, ("?", "#999", "#fff", "")
+    )
+    days = lot.days_until_sale
+    text = f"{days}j" if days >= 0 else f"{abs(days)}j"
+    return (
+        f'<span style="background:{color};color:#fff;padding:2px 7px;'
+        f'border-radius:4px;font-size:0.82em;white-space:nowrap;">'
+        f'{icon} {text}</span>'
+    )
+
+
+def _section_preemption(run: PipelineRun) -> str:
+    """Section dédiée aux alertes de préemption classées par urgence."""
+    lots_with_date = [l for l in run.lots if l.urgency_level and l.urgency_level != "past"]
+    if not lots_with_date:
+        return ""
+
+    order = {"red": 0, "orange": 1, "green": 2}
+    lots_sorted = sorted(lots_with_date, key=lambda l: (order.get(l.urgency_level, 9), l.days_until_sale or 999))
+
+    rows = ""
+    dash = "\u2014"
+    for lot in lots_sorted:
+        label, color, bg, icon = _URGENCY_STYLE.get(lot.urgency_level, ("?", "#999", "#fff", ""))
+        days = lot.days_until_sale
+        est = dash
+        if lot.estimation_min and lot.estimation_max:
+            est = f"{lot.estimation_min:,.0f}\u2013{lot.estimation_max:,.0f}\u202f\u20ac"
+        date_str = _esc(lot.auction_date or dash)
+        title_esc = _esc(lot.title)
+        url_esc = _esc(lot.source_url)
+        title_html = f'<a href="{url_esc}">{title_esc}</a>' if lot.source_url else title_esc
+        rows += (
+            f'<tr style="background:{bg}">'
+            f'<td><span style="background:{color};color:#fff;padding:2px 8px;border-radius:4px;font-weight:bold;">'
+            f'{icon} {days}j</span></td>'
+            f'<td>{title_html}</td>'
+            f'<td>{date_str}</td>'
+            f'<td>{_esc(lot.location or dash)}</td>'
+            f'<td>{est}</td></tr>'
+        )
+
+    return f"""<h2 style="color:#e74c3c">Calendrier de pr\u00e9emption</h2>
+<p>Lots class\u00e9s par urgence (\u003c7j = rouge, 7\u201314j = orange, \u003e14j = vert).</p>
+<p style="font-size:0.88em;color:#666;">Rappel : le droit de pr\u00e9emption s\u2019exerce <strong>au moment de l\u2019adjudication</strong>.
+D\u00e9lai proc\u00e9dure : note argumentee \u2192 DRAC \u2192 minist\u00e8re (art. L.123-1 Code du patrimoine).</p>
+<table><thead><tr><th>D\u00e9lai</th><th>Lot</th><th>Date vente</th><th>Lieu</th><th>Estimation</th></tr></thead>
+<tbody>{rows}</tbody></table>"""
+
+
 def _section_lots(run: PipelineRun) -> str:
     if not run.lots:
         return '<h2>1. Lots surveill\u00e9s</h2><p style="color:#888;text-align:center">Aucun lot.</p>'
@@ -342,11 +443,12 @@ def _section_lots(run: PipelineRun) -> str:
         rows += (
             f"<tr><td>{title_html}</td><td>{desc}</td>"
             f"<td>{est}</td><td>{_esc(lot.location or dash)}</td>"
+            f"<td>{_urgency_badge(lot)}</td>"
             f"<td>{_esc(lot.source_site)}</td></tr>"
         )
 
     return f"""<h2>1. Lots surveill\u00e9s</h2>
-<table><thead><tr><th>Titre</th><th>Description</th><th>Estimation</th><th>Lieu</th><th>Source</th></tr></thead>
+<table><thead><tr><th>Titre</th><th>Description</th><th>Estimation</th><th>Lieu</th><th>D\u00e9lai</th><th>Source</th></tr></thead>
 <tbody>{rows}</tbody></table>"""
 
 
@@ -460,6 +562,16 @@ def _section_matches(matches: list) -> str:
     return f'<h2>5. Concordances archivistiques</h2><p>{len(matches)} concordance(s).</p>{cards}'
 
 
+_SIGNAL_STYLE = {
+    "recurring_entity":       ("#fff8e1", "#e6ac00", "\U0001f504"),
+    "geographic_cluster":     ("#e8f5e9", "#2e7d32", "\U0001f5fa\ufe0f"),
+    "heritage_alert":         ("#fdecea", "#c62828", "\u26a0\ufe0f"),
+    "archive_dispersion_risk":("#fce4ec", "#c2185b", "\U0001f4dc"),
+    "collection_dispersal":   ("#fce4ec", "#ad1457", "\U0001f3db\ufe0f"),
+    "archive_gap":            ("#e3f2fd", "#1565c0", "\U0001f50d"),
+}
+
+
 def _section_signals(signals: list) -> str:
     if not signals:
         return (
@@ -469,15 +581,18 @@ def _section_signals(signals: list) -> str:
 
     items = ""
     for s in signals:
+        bg, border, icon = _SIGNAL_STYLE.get(s.signal_type, ("#fff8e1", "#e6ac00", "\U0001f4a1"))
         entities_str = ", ".join(_esc(e) for e in s.entities[:8])
         if len(s.entities) > 8:
             entities_str += f" \u2026 (+{len(s.entities) - 8})"
         items += (
-            f'<div class="signal"><strong>{_esc(s.description)}</strong>'
-            f"<br><small>{entities_str}</small></div>"
+            f'<div style="background:{bg};border-left:4px solid {border};'
+            f'border-radius:6px;padding:10px 14px;margin:8px 0;">'
+            f'<strong>{icon} {_esc(s.description)}</strong>'
+            f"<br><small style='color:#555'>{entities_str}</small></div>"
         )
 
-    return f"<h2>6. Signaux faibles</h2>{items}"
+    return f"<h2>6. Signaux faibles</h2><p>{len(signals)} signal(aux) d\u00e9tect\u00e9(s).</p>{items}"
 
 
 def _section_graph(graph_path: str | None) -> str:

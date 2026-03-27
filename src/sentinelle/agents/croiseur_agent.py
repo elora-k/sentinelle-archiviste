@@ -1,5 +1,6 @@
-"""Agent Croiseur — Reconciliation with public archives (Gallica, FranceArchives)."""
+"""Agent Croiseur — Reconciliation with public archives (Gallica, data.bnf.fr, POP)."""
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -16,6 +17,7 @@ class Croiseur:
 
     GALLICA_SRU = "https://gallica.bnf.fr/SRU"
     BNF_SPARQL_ENDPOINT = "https://data.bnf.fr/sparql"
+    POP_BASE = "https://api.pop.culture.gouv.fr"
 
     SPARQL_PERSON_TEMPLATE = """
 PREFIX foaf: <http://xmlns.com/foaf/0.1/>
@@ -42,53 +44,75 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
         self.bnf_sparql_endpoint = bnf_cfg.get("endpoint", self.BNF_SPARQL_ENDPOINT)
         self.bnf_sparql_timeout = bnf_cfg.get("timeout", 15)
 
+        pop_cfg = self.config.get("pop", {})
+        self.pop_enabled = pop_cfg.get("enabled", True)
+        self.pop_timeout = pop_cfg.get("timeout", 10)
+
     async def reconcile(self, analyses: list[LotAnalysis]) -> list[LotAnalysis]:
-        """Add archive matches to each lot analysis."""
+        """Add archive matches to each lot analysis — parallel execution."""
+        # Semaphore: max 3 concurrent lot reconciliations (avoids hammering APIs)
+        sem = asyncio.Semaphore(3)
         async with httpx.AsyncClient(
             timeout=self.timeout, follow_redirects=True
         ) as client:
-            for analysis in analyses:
-                matches: list[ArchiveMatch] = []
+            tasks = [self._reconcile_one(client, sem, a) for a in analyses]
+            results = await asyncio.gather(*tasks)
 
-                # Gallica SRU search
-                if self.gallica_enabled:
-                    try:
-                        gallica_matches = await self._search_gallica(client, analysis)
-                        matches.extend(gallica_matches)
-                        if gallica_matches:
-                            logger.info(
-                                f"{analysis.lot.lot_id}: "
-                                f"{len(gallica_matches)} Gallica matches"
-                            )
-                    except Exception as e:
-                        logger.warning(
-                            f"Gallica reconciliation failed for "
-                            f"{analysis.lot.lot_id}: {e}"
-                        )
-
-                # BnF SPARQL search for PERSON entities
-                if self.bnf_sparql_enabled:
-                    try:
-                        bnf_matches = await self._search_bnf_sparql(
-                            client, analysis
-                        )
-                        matches.extend(bnf_matches)
-                        if bnf_matches:
-                            logger.info(
-                                f"{analysis.lot.lot_id}: "
-                                f"{len(bnf_matches)} data.bnf.fr matches"
-                            )
-                    except Exception as e:
-                        logger.warning(
-                            f"BnF SPARQL reconciliation failed for "
-                            f"{analysis.lot.lot_id}: {e}"
-                        )
-
-                analysis.archive_matches = matches
-
-        total = sum(len(a.archive_matches) for a in analyses)
+        total = sum(len(a.archive_matches) for a in results)
         logger.info(f"Reconciliation complete: {total} total matches")
-        return analyses
+        return list(results)
+
+    async def _reconcile_one(
+        self,
+        client: httpx.AsyncClient,
+        sem: asyncio.Semaphore,
+        analysis: LotAnalysis,
+    ) -> LotAnalysis:
+        """Reconcile a single lot analysis against all enabled sources."""
+        async with sem:
+            matches: list[ArchiveMatch] = []
+
+            if self.gallica_enabled:
+                try:
+                    gallica_matches = await self._search_gallica(client, analysis)
+                    matches.extend(gallica_matches)
+                    if gallica_matches:
+                        logger.info(
+                            f"{analysis.lot.lot_id}: {len(gallica_matches)} Gallica matches"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"Gallica reconciliation failed for {analysis.lot.lot_id}: {e}"
+                    )
+
+            if self.bnf_sparql_enabled:
+                try:
+                    bnf_matches = await self._search_bnf_sparql(client, analysis)
+                    matches.extend(bnf_matches)
+                    if bnf_matches:
+                        logger.info(
+                            f"{analysis.lot.lot_id}: {len(bnf_matches)} data.bnf.fr matches"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"BnF SPARQL reconciliation failed for {analysis.lot.lot_id}: {e}"
+                    )
+
+            if self.pop_enabled:
+                try:
+                    pop_matches = await self._search_pop(client, analysis)
+                    matches.extend(pop_matches)
+                    if pop_matches:
+                        logger.info(
+                            f"{analysis.lot.lot_id}: {len(pop_matches)} POP matches"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"POP reconciliation failed for {analysis.lot.lot_id}: {e}"
+                    )
+
+            analysis.archive_matches = matches
+            return analysis
 
     # ------------------------------------------------------------------
     # data.bnf.fr SPARQL
@@ -117,9 +141,7 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
                 logger.debug(f"BnF SPARQL error for '{person}': {e}")
                 continue
 
-            bindings = (
-                data.get("results", {}).get("bindings", [])
-            )
+            bindings = data.get("results", {}).get("bindings", [])
             for binding in bindings:
                 person_uri = binding.get("person", {}).get("value", "")
                 name = binding.get("name", {}).get("value", "")
@@ -140,7 +162,6 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
                     death_year=death or None,
                 ))
 
-                # If VIAF link found, store it as well (secondary match)
                 if viaf:
                     matches.append(ArchiveMatch(
                         archive_name="data.bnf.fr",
@@ -166,13 +187,79 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
         overlap = len(q_tokens & f_tokens) / len(q_tokens)
         return 0.4 + overlap * 0.6
 
+    # ------------------------------------------------------------------
+    # POP — Plateforme Ouverte du Patrimoine
+    # ------------------------------------------------------------------
+
+    async def _search_pop(
+        self, client: httpx.AsyncClient, analysis: LotAnalysis
+    ) -> list[ArchiveMatch]:
+        """Query POP (Joconde, Palissy) for ARTIFACT and PERSON entities."""
+        matches: list[ArchiveMatch] = []
+        entities = [
+            e.text for e in analysis.entities
+            if e.type.value in ("ARTIFACT", "PERSON", "PLACE")
+        ]
+
+        for entity in entities[:2]:
+            for base, label in [("joconde", "Joconde"), ("palissy", "Palissy")]:
+                try:
+                    r = await client.get(
+                        f"{self.POP_BASE}/search/{base}",
+                        params={"q": entity, "size": 3},
+                        timeout=self.pop_timeout,
+                    )
+                    if r.status_code != 200:
+                        continue
+                    data = r.json()
+                    hits = data.get("hits", {}).get("hits", [])
+                    for hit in hits:
+                        src = hit.get("_source", {})
+                        title = (
+                            src.get("TICO") or src.get("TITR") or
+                            src.get("DENO") or src.get("OBJET", "")
+                        )
+                        if not title:
+                            continue
+                        ref = src.get("REF", "")
+                        prot = src.get("PROT", "")
+                        loca = src.get("LOCA") or src.get("LIEU", "")
+                        auteur = src.get("AUTR") or src.get("AUTR2", "")
+                        museo = src.get("MUSEO", "")
+
+                        # Score: boost if protection MH mentioned
+                        score = 0.55
+                        if prot and ("classé" in prot.lower() or "inscrit" in prot.lower()):
+                            score = 0.85
+
+                        url = (
+                            f"https://www.pop.culture.gouv.fr/notice/{base}/{ref}"
+                            if ref else ""
+                        )
+                        matches.append(ArchiveMatch(
+                            archive_name=f"POP-{label}",
+                            archive_title=title,
+                            archive_creator=auteur,
+                            match_score=score,
+                            url=url,
+                            query_used=f"POP {label}: {entity}",
+                            authority_uri=url or None,
+                        ))
+                except Exception as e:
+                    logger.debug(f"POP {base} error for '{entity}': {e}")
+
+        return matches
+
+    # ------------------------------------------------------------------
+    # Gallica SRU
+    # ------------------------------------------------------------------
+
     async def _search_gallica(
         self, client: httpx.AsyncClient, analysis: LotAnalysis
     ) -> list[ArchiveMatch]:
         """Search Gallica for matches using lot title and person entities."""
         matches = []
 
-        # Search by title keywords (skip very generic words)
         title_words = [w for w in analysis.lot.title.split() if len(w) > 4]
         if title_words:
             query = f'dc.title any "{" ".join(title_words[:5])}"'
@@ -182,14 +269,13 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
                 if score >= self.min_score:
                     matches.append(self._to_match(r, score, query))
 
-        # Search by person entities
         persons = [e.text for e in analysis.entities if e.type.value == "PERSON"]
         for person in persons[:3]:
             query = f'dc.creator any "{person}"'
             results = await self._sru_search(client, query)
             for r in results:
                 if any(m.ark_id == r.get("ark_id") for m in matches):
-                    continue  # Skip duplicates
+                    continue
                 score = self._calc_score(analysis.lot.title, r, person)
                 if score >= self.min_score:
                     matches.append(self._to_match(r, score, query))
@@ -240,13 +326,12 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
                 if isinstance(creator, list):
                     creator = ", ".join(creator)
 
-                date = dc.get("dc:date", "")
-                if isinstance(date, list):
-                    date = date[0] if date else ""
+                date_val = dc.get("dc:date", "")
+                if isinstance(date_val, list):
+                    date_val = date_val[0] if date_val else ""
 
                 identifier = dc.get("dc:identifier", "")
                 if isinstance(identifier, list):
-                    # Find the ARK identifier
                     ark = next(
                         (i for i in identifier if "ark:" in str(i)),
                         identifier[0] if identifier else "",
@@ -256,7 +341,7 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
                 results.append({
                     "title": str(title),
                     "creator": str(creator),
-                    "date": str(date),
+                    "date": str(date_val),
                     "ark_id": str(identifier),
                 })
 
@@ -267,16 +352,14 @@ SELECT ?person ?name ?birth ?death ?viaf WHERE {{
 
     def _calc_score(self, lot_title: str, record: dict, creator: str = "") -> float:
         """Calculate match confidence score."""
-        score = 0.3  # Base
+        score = 0.3
 
-        # Title word overlap
         lot_words = set(lot_title.lower().split())
         rec_words = set(record.get("title", "").lower().split())
         if lot_words:
             overlap = len(lot_words & rec_words) / len(lot_words)
             score += overlap * 0.4
 
-        # Creator match
         if creator and creator.lower() in record.get("creator", "").lower():
             score += 0.3
 

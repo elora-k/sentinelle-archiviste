@@ -32,9 +32,16 @@ class Grapheur:
                 node_type="lot",
                 label=lot.title[:60],
                 full_title=lot.title,
+                description=lot.description,
                 location=lot.location or "",
                 source=lot.source_site,
-                color="#F44336",
+                urgency_level=lot.urgency_level or "",
+                days_until_sale=lot.days_until_sale,
+                color=(
+                    "#e74c3c" if lot.urgency_level == "red"
+                    else "#f39c12" if lot.urgency_level == "orange"
+                    else "#F44336"
+                ),
                 size=35,
             )
 
@@ -156,19 +163,24 @@ class Grapheur:
                 importance=min(1.0, len(filtered_places) / 10),
             ))
 
-        # 3. Heritage alert — lots mentioning protected heritage keywords
-        heritage_keywords = re.compile(
-            r"\b(monument\s+historique|classé|inscrit|abbaye|\bMH\b)\b",
-            re.IGNORECASE,
-        )
         lot_nodes = [
             n for n in self.graph.nodes()
             if self.graph.nodes[n].get("node_type") == "lot"
         ]
+
+        # 3. Heritage alert — lots mentioning protected heritage keywords
+        heritage_keywords = re.compile(
+            r"\b(monument\s+historique|classé(?:\s+MH)?|inscrit|abbaye|\bMH\b|"
+            r"arrêté[^\w]|patrimoine\s+national)\b",
+            re.IGNORECASE,
+        )
         heritage_lots = []
         for lot in lot_nodes:
             data = self.graph.nodes[lot]
-            text = f"{data.get('full_title', '')} {data.get('label', '')}"
+            text = (
+                f"{data.get('full_title', '')} {data.get('label', '')} "
+                f"{data.get('description', '')}"
+            )
             if heritage_keywords.search(text):
                 heritage_lots.append(data.get("label", lot))
         if heritage_lots:
@@ -191,7 +203,10 @@ class Grapheur:
         provenance_lots: dict[str, list[str]] = {}
         for lot in lot_nodes:
             data = self.graph.nodes[lot]
-            text = f"{data.get('full_title', '')} {data.get('label', '')}"
+            text = (
+                f"{data.get('full_title', '')} {data.get('label', '')} "
+                f"{data.get('description', '')}"
+            )
             match = provenance_re.search(text)
             if match:
                 prov = match.group(1).strip()
@@ -211,7 +226,34 @@ class Grapheur:
                     importance=min(1.0, count / 3),
                 ))
 
-        # 5. Archive gaps
+        # 5b. Archive dispersion risk — lots containing archives/manuscripts keywords
+        archive_keywords = re.compile(
+            r"\b(registre\s+paroissial|manuscrit|correspondance|succession|"
+            r"fonds\s+de\s+(?:la\s+)?famille|papiers\s+(?:de|du)|lettres\s+autographes|"
+            r"archives\s+(?:de|du)|acte\s+notarié|livre\s+de\s+raison)\b",
+            re.IGNORECASE,
+        )
+        archive_risk_lots = []
+        for lot in lot_nodes:
+            data = self.graph.nodes[lot]
+            text = (
+                f"{data.get('full_title', '')} "
+                f"{data.get('description', '')}"
+            )
+            if archive_keywords.search(text):
+                archive_risk_lots.append(data.get("label", lot))
+        if archive_risk_lots:
+            signals.append(WeakSignal(
+                signal_type="archive_dispersion_risk",
+                description=(
+                    f"{len(archive_risk_lots)} lot(s) contenant des archives ou manuscrits"
+                    " — risque de dispersion de fonds cohérents"
+                ),
+                entities=archive_risk_lots,
+                importance=0.9,
+            ))
+
+        # 6. Archive gaps
         unmatched = []
         for lot in lot_nodes:
             has_archive = any(

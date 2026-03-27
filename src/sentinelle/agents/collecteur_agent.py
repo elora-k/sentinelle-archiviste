@@ -103,6 +103,30 @@ DEMO_LOTS = [
         source_url="https://www.interencheres.com/lot/12350",
         source_site="interencheres",
     ),
+    AuctionLot(
+        lot_id="DR-2026-009",
+        title="Registre paroissial manuscrit — Commune de Brissac (Maine-et-Loire), 1683–1742",
+        description="Registre paroissial manuscrit relié en parchemin, couvrant les baptêmes, "
+        "mariages et sépultures de la commune de Brissac (49). "
+        "Provenance: fonds de la famille de Pontbriand, succession non réglée. "
+        "60 feuillets, état fragile, quelques manques. Document inédit, non communiqué aux Archives.",
+        estimation_min=800, estimation_max=1500,
+        location="Angers, Maine-et-Loire", auction_date="2026-03-31",
+        source_url="https://www.drouot.com/lot/78903",
+        source_site="drouot",
+    ),
+    AuctionLot(
+        lot_id="IE-2026-010",
+        title="Sceaux et matrices sigillaires médiévaux — lot de 7 pièces, XIIe–XIVe siècle",
+        description="Lot de sept matrices sigillaires en bronze et laiton, représentant des armoiries "
+        "et des saints. Probablement issus de l'abbaye de Fontevraud (Maine-et-Loire). "
+        "Classés Monuments Historiques par arrêté du 14 mars 1998. "
+        "Provenance: ancienne collection normande, dispersée en vente privée.",
+        estimation_min=4000, estimation_max=7000,
+        location="Paris, Hôtel Drouot", auction_date="2026-04-08",
+        source_url="https://www.interencheres.com/lot/12351",
+        source_site="interencheres",
+    ),
 ]
 
 

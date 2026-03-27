@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Callable, Optional
 
 from sentinelle.agents.collecteur_agent import Collecteur
@@ -53,6 +53,24 @@ class Pipeline:
             if not run.lots:
                 run.status = "failed"
                 return run
+
+        # 1b. Compute preemption urgency
+        today = date.today()
+        for lot in run.lots:
+            if lot.auction_date:
+                try:
+                    sale_date = date.fromisoformat(lot.auction_date[:10])
+                    lot.days_until_sale = (sale_date - today).days
+                    if lot.days_until_sale < 0:
+                        lot.urgency_level = "past"
+                    elif lot.days_until_sale <= 7:
+                        lot.urgency_level = "red"
+                    elif lot.days_until_sale <= 14:
+                        lot.urgency_level = "orange"
+                    else:
+                        lot.urgency_level = "green"
+                except ValueError:
+                    pass
 
         # 2. Analyste
         self._notify("Analyste", "Extraction NER + CIDOC-CRM...", 0.15)
