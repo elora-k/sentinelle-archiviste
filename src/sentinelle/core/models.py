@@ -119,3 +119,52 @@ class PipelineRun(BaseModel):
     report_path: Optional[str] = None
     errors: list[str] = Field(default_factory=list)
     stats: dict[str, Any] = Field(default_factory=dict)
+
+
+# ── Agent I/O envelope models ────────────────────────────────────────────────
+
+
+class CollecteurInput(BaseModel):
+    """Input for the Collecteur agent."""
+    demo: bool = True
+
+
+class CollecteurOutput(BaseModel):
+    """Output from the Collecteur agent."""
+    lots: list[AuctionLot] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class AnalysteInput(BaseModel):
+    """Input for the Analyste agent."""
+    lots: list[AuctionLot]
+
+
+class AnalysteOutput(BaseModel):
+    """Output from the Analyste agent."""
+    analyses: list[LotAnalysis] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class CroiseurInput(BaseModel):
+    """Input for the Croiseur agent."""
+    analyses: list[LotAnalysis]
+
+
+class CroiseurOutput(BaseModel):
+    """Output from the Croiseur agent (analyses enriched with archive matches)."""
+    analyses: list[LotAnalysis] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class GrapheurInput(BaseModel):
+    """Input for the Grapheur agent."""
+    analyses: list[LotAnalysis]
+
+
+class GrapheurOutput(BaseModel):
+    """Output from the Grapheur agent."""
+    weak_signals: list[WeakSignal] = Field(default_factory=list)
+    graph_html_path: Optional[str] = None
+    stats: dict[str, Any] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)

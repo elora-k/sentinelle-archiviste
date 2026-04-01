@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rapport Archivistique — Sentinelle</title>
+<style>
+:root { --primary: #2c3e50; --accent: #8b4513; --bg: #faf8f5; --border: #d4c5a9; --text: #333; --green: #27ae60; --orange: #f39c12; --red: #e74c3c; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Georgia, 'Times New Roman', serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+.container { max-width: 1100px; margin: 0 auto; padding: 40px 30px; }
+h1 { font-size: 1.8em; color: var(--primary); border-bottom: 3px solid var(--accent); padding-bottom: 8px; margin-bottom: 8px; }
+h1 small { display: block; font-size: 0.45em; color: #888; font-weight: normal; margin-top: 4px; }
+h2 { font-size: 1.3em; color: var(--accent); margin: 35px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 18px 0; }
+.stat { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 14px; text-align: center; }
+.stat .n { font-size: 2em; font-weight: bold; color: var(--accent); }
+.stat .l { font-size: 0.8em; color: #666; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.88em; }
+thead { background: var(--primary); color: #fff; }
+th { padding: 8px 10px; text-align: left; }
+td { padding: 7px 10px; border-bottom: 1px solid var(--border); }
+tr:hover { background: #f5f0e8; }
+.tag { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 0.78em; font-weight: 600; }
+.tag-PERSON { background: #fff3cd; color: #856404; }
+.tag-PLACE { background: #d4edda; color: #155724; }
+.tag-ORG { background: #f8d7da; color: #721c24; }
+.tag-ARTIFACT { background: #ffeeba; color: #856404; }
+.tag-EVENT { background: #e2d5f1; color: #4a235a; }
+.tag-DATE { background: #e2e3e5; color: #383d41; }
+.match { background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 4px; padding: 12px; margin: 8px 0; }
+.match .score { float: right; font-size: 1.1em; font-weight: bold; }
+.signal { background: #fff8e1; border: 1px solid #ffcc02; border-radius: 6px; padding: 12px; margin: 8px 0; }
+footer { margin-top: 40px; padding-top: 15px; border-top: 2px solid var(--border); font-size: 0.82em; color: #888; text-align: center; }
+@media print { body { background: #fff; } .container { padding: 15px; } }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Rapport de Veille Archivistique
+<small>{{ run.run_id|esc }} | {{ now|date_fr }}</small>
+</h1>
+
+{#- ==================== ALERTS ==================== -#}
+{% if alerts %}
+<h2 style="color:#e74c3c">Alertes patrimoniales</h2>
+<p>{{ alerts|length }} alerte(s) detectee(s).</p>
+{% for a in alerts %}
+<div style="background:{{ a.bg }}; border-left:5px solid {{ a.color }}; border-radius:6px; padding:12px 16px; margin:8px 0;"><strong style="color:{{ a.color }}">{{ a.icon }} {{ a.title|esc }}</strong><br><small>{{ a.detail|esc }}</small></div>
+{% endfor %}
+{% endif %}
+
+{#- ==================== EXECUTIVE SUMMARY ==================== -#}
+{% set n_lots = run.lots|length %}
+{% set n_entities = all_entities|length %}
+{% set n_matches = all_matches|length %}
+{% set n_signals = signals|length %}
+{% set n_alerts = alerts|length %}
+{% set n_urgent = run.lots|selectattr('urgency_level', 'in', ['red', 'orange'])|list|length %}
+<div style="background:#fff; border:2px solid #8b4513; border-radius:8px; padding:20px; margin:20px 0;">
+<h2 style="margin-top:0; color:#8b4513">Resume executif</h2>
+<p>Cette veille a analyse <strong>{{ n_lots }} lot(s)</strong> issus des ventes aux encheres.
+L'extraction automatique a identifie <strong>{{ n_entities }} entite(s)</strong> nommees
+(personnes, lieux, organisations, artefacts), dont <strong>{{ n_matches }} concordance(s)</strong>
+avec les archives publiques (Gallica, data.bnf.fr).
+<strong>{{ n_signals }} signal(aux) faible(s)</strong> ont ete detecte(s) dans le graphe
+de connaissances.</p>
+{% if n_urgent > 0 %}
+<p style="color:#e74c3c"><strong>&#x23F0; {{ n_urgent }} lot(s) en fen&ecirc;tre de pr&eacute;emption</strong> &mdash; action requise, voir calendrier ci-dessous.</p>
+{% endif %}
+{% if n_alerts > 0 %}
+<p style="color:#e74c3c"><strong>{{ n_alerts }} alerte(s) patrimoniale(s)</strong> d&eacute;tect&eacute;e(s) &mdash; voir ci-dessous.</p>
+{% endif %}
+{% set lot_entity_counts = {} %}
+{% for a in run.analyses %}
+{% if lot_entity_counts.update({a.lot.title: (lot_entity_counts.get(a.lot.title, 0) + a.entities|length)}) %}{% endif %}
+{% endfor %}
+{% set top_lots = lot_entity_counts|dictsort(by='value', reverse=true) %}
+{% if top_lots %}
+<p><strong>Lots les plus documentes :</strong></p>
+<ul>
+{% for title, count in top_lots[:3] %}
+<li><strong>{{ title[:80]|esc }}</strong> &mdash; {{ count }} entite(s)</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% set lots_with_est = run.lots|selectattr('estimation_max')|list|sort(attribute='estimation_max', reverse=true) %}
+{% if lots_with_est %}
+<p><strong>Estimations les plus elevees :</strong></p>
+<ul>
+{% for lot in lots_with_est[:3] %}
+{% if lot.estimation_max > 0 %}
+<li><strong>{{ lot.title[:80]|esc }}</strong> &mdash; {{ "{:,.0f}".format(lot.estimation_max) }} EUR</li>
+{% endif %}
+{% endfor %}
+</ul>
+{% endif %}
+</div>
+
+{#- ==================== STATS ==================== -#}
+<div class="stats">
+<div class="stat"><div class="n">{{ n_lots }}</div><div class="l">Lots surveill&eacute;s</div></div>
+<div class="stat"><div class="n">{{ n_entities }}</div><div class="l">Entit&eacute;s identifi&eacute;es</div></div>
+<div class="stat"><div class="n">{{ all_triples|length }}</div><div class="l">Triplets CIDOC-CRM</div></div>
+<div class="stat"><div class="n">{{ n_matches }}</div><div class="l">Concordances</div></div>
+</div>
+
+{#- ==================== PREEMPTION CALENDAR ==================== -#}
+{% set lots_with_date = run.lots|selectattr('urgency_level')|rejectattr('urgency_level', 'equalto', 'past')|list %}
+{% if lots_with_date %}
+{% set urgency_order = {'red': 0, 'orange': 1, 'green': 2} %}
+<h2 style="color:#e74c3c">Calendrier de pr&eacute;emption</h2>
+<p>Lots class&eacute;s par urgence (&lt;7j = rouge, 7&ndash;14j = orange, &gt;14j = vert).</p>
+<p style="font-size:0.88em;color:#666;">Rappel : le droit de pr&eacute;emption s&rsquo;exerce <strong>au moment de l&rsquo;adjudication</strong>.
+D&eacute;lai proc&eacute;dure : note argumentee &rarr; DRAC &rarr; minist&egrave;re (art. L.123-1 Code du patrimoine).</p>
+<table><thead><tr><th>D&eacute;lai</th><th>Lot</th><th>Date vente</th><th>Lieu</th><th>Estimation</th></tr></thead>
+<tbody>
+{% for lot in lots_with_date|sort(attribute='days_until_sale') %}
+{% set style = URGENCY_STYLES.get(lot.urgency_level, {'label': '?', 'color': '#999', 'bg': '#fff', 'icon': ''}) %}
+<tr style="background:{{ style.bg }}"><td><span style="background:{{ style.color }};color:#fff;padding:2px 8px;border-radius:4px;font-weight:bold;">{{ style.icon }} {{ lot.days_until_sale }}j</span></td><td>{% if lot.source_url %}<a href="{{ lot.source_url|esc }}">{{ lot.title|esc }}</a>{% else %}{{ lot.title|esc }}{% endif %}</td><td>{{ (lot.auction_date or "\u2014")|esc }}</td><td>{{ (lot.location or "\u2014")|esc }}</td><td>{% if lot.estimation_min and lot.estimation_max %}{{ "{:,.0f}".format(lot.estimation_min) }}&ndash;{{ "{:,.0f}".format(lot.estimation_max) }}&thinsp;&euro;{% else %}&mdash;{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+
+{#- ==================== 1. LOTS ==================== -#}
+<h2>1. Lots surveill&eacute;s</h2>
+{% if not run.lots %}
+<p style="color:#888;text-align:center">Aucun lot.</p>
+{% else %}
+<table><thead><tr><th>Titre</th><th>Description</th><th>Estimation</th><th>Lieu</th><th>D&eacute;lai</th><th>Source</th></tr></thead>
+<tbody>
+{% for lot in run.lots %}
+{% set est %}{% if lot.estimation_min and lot.estimation_max %}{{ "{:,.0f}".format(lot.estimation_min) }} &ndash; {{ "{:,.0f}".format(lot.estimation_max) }} &euro;{% else %}&mdash;{% endif %}{% endset %}
+{% set raw_desc = lot.description[:120] ~ "\u2026" if lot.description|length > 120 else lot.description %}
+<tr><td>{% if lot.source_url %}<a href="{{ lot.source_url|esc }}">{{ lot.title|esc }}</a>{% else %}{{ lot.title|esc }}{% endif %}</td><td>{{ raw_desc|esc }}</td><td>{{ est }}</td><td>{{ (lot.location or "\u2014")|esc }}</td><td>{{ lot|urgency_badge_html }}</td><td>{{ lot.source_site|esc }}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+
+{#- ==================== 2. ENTITIES ==================== -#}
+<h2>2. Entit&eacute;s identifi&eacute;es</h2>
+{% if not all_entities %}
+<p style="color:#888;text-align:center">Aucune entit&eacute;.</p>
+{% else %}
+{% set seen = {} %}
+{% set unique_entities = [] %}
+{% for e in all_entities %}
+{% set key = e.text ~ "|" ~ e.type.value %}
+{% if key not in seen %}
+{% if seen.update({key: true}) %}{% endif %}
+{% if unique_entities.append(e) %}{% endif %}
+{% endif %}
+{% endfor %}
+<p>{{ unique_entities|length }} entit&eacute;s uniques.</p>
+<table><thead><tr><th>Entit&eacute;</th><th>Type</th><th>CIDOC-CRM</th><th>Confiance</th></tr></thead>
+<tbody>
+{% for e in unique_entities %}
+<tr><td>{{ e.text|esc }}</td><td><span class='tag tag-{{ e.type.value|esc }}'>{{ e.type.value|esc }}</span></td><td>{{ e.cidoc_class.value|esc }}</td><td>{{ "{:.0%}".format(e.confidence) }}{% if e.verified_by_llm %} &#x2713;{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+
+{#- ==================== 3. CIDOC MAP ==================== -#}
+<h2>3. Cartographie CIDOC-CRM</h2>
+<table><thead><tr><th>Type NER</th><th>Classe CIDOC-CRM</th><th>Nombre</th></tr></thead>
+<tbody>
+{% for etype, count in type_counts.most_common() %}
+{% set cidoc = ENTITY_TO_CIDOC.get(etype, "\u2014") %}
+{% set cidoc_val = cidoc.value if cidoc is not string else cidoc %}
+<tr><td>{{ etype|esc }}</td><td>{{ cidoc_val|esc }}</td><td>{{ count }}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+
+{#- ==================== 4. TRIPLES ==================== -#}
+<h2>4. Relations CIDOC-CRM</h2>
+{% if not all_triples %}
+<p style="color:#888;text-align:center">Aucune relation.</p>
+{% else %}
+<p>{{ all_triples|length }} relations s&eacute;mantiques.</p>
+<table><thead><tr><th>Sujet</th><th>Pr&eacute;dicat</th><th>Objet</th><th>Confiance</th></tr></thead>
+<tbody>
+{% for t in all_triples[:50] %}
+<tr><td>{{ t.subject|esc }}</td><td>{{ t.predicate|esc }}</td><td>{{ t.object|esc }}</td><td>{{ "{:.0%}".format(t.confidence) }}</td></tr>
+{% endfor %}
+</tbody></table>
+{% if all_triples|length > 50 %}
+<p><em>&hellip; et {{ all_triples|length - 50 }} relations suppl&eacute;mentaires.</em></p>
+{% endif %}
+{% endif %}
+
+{#- ==================== 5. MATCHES ==================== -#}
+<h2>5. Concordances archivistiques</h2>
+{% if not all_matches %}
+<p style="color:#888;text-align:center">Aucune concordance.</p>
+{% else %}
+<p>{{ all_matches|length }} concordance(s).</p>
+{% for m in all_matches %}
+<div class="match">
+<span class="score">{{ "{:.0%}".format(m.match_score) }}</span>
+<strong>{{ m.archive_title|esc }}</strong><br>
+<small>{{ m.archive_name|esc }}</small>
+{% if m.archive_creator %}<br>Auteur: {{ m.archive_creator|esc }}{% endif %}
+{% if m.birth_year %}<br>Dates: {{ m.birth_year|esc }}-{{ (m.death_year or "?")|esc }}{% endif %}
+{% if m.ark_id %}<br>ARK: <code>{{ m.ark_id|esc }}</code>{% endif %}
+{% if m.authority_uri %}<br>URI: <a href="{{ m.authority_uri|esc }}">{{ m.authority_uri|esc }}</a>{% endif %}
+<br>{% if m.url %}<a href="{{ m.url|esc }}">Voir sur {{ m.archive_name|esc }}</a>{% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
+{#- ==================== 6. SIGNALS ==================== -#}
+<h2>6. Signaux faibles</h2>
+{% if not signals %}
+<p style="color:#888;text-align:center">Aucun signal.</p>
+{% else %}
+<p>{{ signals|length }} signal(aux) d&eacute;tect&eacute;(s).</p>
+{% for s in signals %}
+{% set style = SIGNAL_TYPE_STYLES.get(s.signal_type, {'bg': '#fff8e1', 'border': '#e6ac00', 'icon': '\U0001f4a1'}) %}
+{% set entities_str = s.entities[:8]|map('esc')|join(', ') %}
+{% if s.entities|length > 8 %}{% set entities_str = entities_str ~ " \u2026 (+" ~ (s.entities|length - 8) ~ ")" %}{% endif %}
+<div style="background:{{ style.bg }};border-left:4px solid {{ style.border }};border-radius:6px;padding:10px 14px;margin:8px 0;"><strong>{{ style.icon }} {{ s.description|esc }}</strong><br><small style='color:#555'>{{ entities_str }}</small></div>
+{% endfor %}
+{% endif %}
+
+{#- ==================== 7. GRAPH ==================== -#}
+<h2>7. Graphe de connaissances</h2>
+{% if graph_available %}
+<p>Visualisation interactive des entit&eacute;s, documents et correspondances archivistiques.</p>
+<div style="border:1px solid #d4c5a9; border-radius:6px; overflow:hidden; margin:12px 0;">
+<iframe src="knowledge_graph.html" style="width:100%; height:600px; border:none;" title="Graphe"></iframe>
+</div>
+<p><small><a href="knowledge_graph.html">Ouvrir en plein &eacute;cran</a></small></p>
+{% elif graph_fallback_path %}
+<p><a href="file://{{ graph_fallback_path|esc }}">Ouvrir le graphe interactif</a></p>
+{% else %}
+<p style="color:#888;text-align:center">Non disponible.</p>
+{% endif %}
+
+<footer>
+<p>Rapport g&eacute;n&eacute;r&eacute; par <strong>Sentinelle Archivistique</strong> v{{ version }} &mdash; veille patrimoniale multi-agents.</p>
+<p>Mode : {{ mode_label|esc }} | LLM : {{ llm_label }} | G&eacute;n&eacute;r&eacute; le {{ now|date_fr }} &agrave; {{ now.strftime("%H:%M") }}.</p>
+<p style="margin-top:12px; font-size:0.92em; color:#666; text-align:left; max-width:800px; margin-left:auto; margin-right:auto;">
+<strong>Rappel juridique :</strong> Les objets class&eacute;s ou inscrits au titre des Monuments Historiques
+sont soumis au droit de pr&eacute;emption de l&rsquo;&Eacute;tat (art. L.&nbsp;123-1 du Code du patrimoine).
+Les archives publiques sont inalienables et imprescriptibles (art. L.&nbsp;212-1 du Code du patrimoine).
+</p>
+</footer>
+</div>
+</body>
+</html>

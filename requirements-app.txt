@@ -16,6 +16,7 @@ pyvis>=0.3.2,<1.0.0
 # Scraping
 httpx>=0.25.0,<1.0.0
 beautifulsoup4>=4.12.0,<5.0.0
+playwright>=1.40.0,<2.0.0
 
 # Archive APIs
 requests>=2.32.0,<3.0.0

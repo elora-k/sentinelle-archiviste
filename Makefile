@@ -5,6 +5,8 @@ PYTHON := python3
 PIP := pip3
 VENV := .venv
 SRC := src/sentinelle
+PYTHONPATH := src
+export PYTHONPATH
 
 help:
 	@echo "🏛️ Sentinelle Archivistique - Available Commands"
@@ -35,7 +37,7 @@ help:
 # Setup targets
 install:
 	@echo "📦 Installing dependencies..."
-	pip install -r requirements.txt
+	pip install -r requirements-app.txt
 	@echo "✅ Dependencies installed"
 
 install-dev:
@@ -89,12 +91,12 @@ run-backend:
 
 run-frontend:
 	@echo "🎨 Starting frontend..."
-	streamlit run src/sentinelle/frontend.py
+	streamlit run src/sentinelle/app.py
 
 run-all:
 	@echo "🚀 Starting all services..."
 	@echo "Backend: python -m sentinelle.main run"
-	@echo "Frontend: streamlit run src/sentinelle/frontend.py"
+	@echo "Frontend: streamlit run src/sentinelle/app.py"
 	@echo "Run in separate terminals!"
 
 # Docker
