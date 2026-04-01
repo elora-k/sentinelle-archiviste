@@ -47,7 +47,15 @@ footer { margin-top: 40px; padding-top: 15px; border-top: 2px solid var(--border
 <h2 style="color:#e74c3c">Alertes patrimoniales</h2>
 <p>{{ alerts|length }} alerte(s) detectee(s).</p>
 {% for a in alerts %}
-<div style="background:{{ a.bg }}; border-left:5px solid {{ a.color }}; border-radius:6px; padding:12px 16px; margin:8px 0;"><strong style="color:{{ a.color }}">{{ a.icon }} {{ a.title|esc }}</strong><br><small>{{ a.detail|esc }}</small></div>
+<div style="background:{{ a.bg }}; border-left:5px solid {{ a.color }}; border-radius:6px; padding:12px 16px; margin:8px 0;"><strong style="color:{{ a.color }}">{{ a.icon }} {{ a.title|esc }}</strong><br><small>{{ a.detail|esc }}</small>
+{% if a.archive_links %}
+<br><small><strong>Archives :</strong>
+{% for link in a.archive_links[:3] %}
+<a href="{{ link.url|esc }}">{{ link.archive_name|esc }}{% if link.ark_id %} ({{ link.ark_id|esc }}){% endif %}</a>{% if not loop.last %} · {% endif %}
+{% endfor %}
+</small>
+{% endif %}
+</div>
 {% endfor %}
 {% endif %}
 

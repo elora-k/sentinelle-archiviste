@@ -1,15 +1,15 @@
 """Page: Lancer un workflow."""
 
+import html as html_mod
 import time
 
 import streamlit as st
-
-from sentinelle.pages.shared import urgency_badge
 
 _PAGE_MAP = {
     "Résultats": "\U0001f4ca Résultats",
     "Rapport": "\U0001f4cb Rapport",
     "Graphe": "\U0001f578\ufe0f Graphe",
+    "Alertes": "🚨 Alertes",
 }
 
 
@@ -19,10 +19,12 @@ def render(run_pipeline_fn):
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        demo = st.toggle("Mode démonstration", value=True,
-                         help="10 lots pré-configurés (rapide)")
-        use_llm = st.toggle("LLM local (Qwen 2.5 3B via MLX)", value=False,
-                            help="Vérification NER par IA locale. ~4 GB RAM.")
+        demo = st.toggle("Mode démonstration", value=True, help="10 lots pré-configurés (rapide)")
+        use_llm = st.toggle(
+            "LLM local (Qwen 2.5 3B via MLX)",
+            value=False,
+            help="Vérification NER par IA locale. ~4 GB RAM.",
+        )
     with col2:
         st.markdown("""
         **Pipeline :**
@@ -35,8 +37,12 @@ def render(run_pipeline_fn):
 
     st.divider()
 
-    if st.button("\u25b6\ufe0f Lancer le pipeline", type="primary",
-                 use_container_width=True, disabled=st.session_state.is_running):
+    if st.button(
+        "\u25b6\ufe0f Lancer le pipeline",
+        type="primary",
+        use_container_width=True,
+        disabled=st.session_state.is_running,
+    ):
         st.session_state.is_running = True
         with st.status("Exécution du pipeline...", expanded=True) as status:
             t0 = time.time()
@@ -65,21 +71,24 @@ def render(run_pipeline_fn):
         st.divider()
 
         # Preemption summary
-        urgent = [l for l in r.lots if l.urgency_level in ("red", "orange")]
+        urgent = [lot_item for lot_item in r.lots if lot_item.urgency_level in ("red", "orange")]
         if urgent:
             st.subheader("\u23f0 Fenêtres de préemption actives")
-            for lot in sorted(urgent, key=lambda l: l.days_until_sale or 999):
+            for lot in sorted(urgent, key=lambda lot_item: lot_item.days_until_sale or 999):
                 lvl_class = "urgency-red" if lot.urgency_level == "red" else "urgency-orange"
                 icon = "\u23f0" if lot.urgency_level == "red" else "\u23f3"
                 est = ""
                 if lot.estimation_max:
                     est = f" — {lot.estimation_max:,.0f} \u20ac"
+                safe_title = html_mod.escape(lot.title[:80])
+                safe_loc = html_mod.escape(lot.location or "?")
+                safe_date = html_mod.escape(lot.auction_date or "?")
                 st.markdown(
                     f'<div class="{lvl_class}">'
-                    f'<strong>{icon} {lot.days_until_sale}j</strong> — '
-                    f'{lot.title[:80]}{est}'
-                    f'<br><small>\U0001f4cd {lot.location or "?"} | \U0001f4c5 {lot.auction_date or "?"}</small>'
-                    f'</div>',
+                    f"<strong>{icon} {lot.days_until_sale}j</strong> — "
+                    f"{safe_title}{est}"
+                    f"<br><small>\U0001f4cd {safe_loc} | \U0001f4c5 {safe_date}</small>"
+                    f"</div>",
                     unsafe_allow_html=True,
                 )
 
@@ -103,3 +112,6 @@ def render(run_pipeline_fn):
             if st.button("\U0001f578\ufe0f Voir le graphe", use_container_width=True):
                 st.session_state.nav_target = _PAGE_MAP["Graphe"]
                 st.rerun()
+        if st.button("🚨 Voir les alertes", use_container_width=True):
+            st.session_state.nav_target = _PAGE_MAP["Alertes"]
+            st.rerun()

@@ -1,14 +1,32 @@
 """Page: Résultats (Lots, Entités, Concordances, Signaux)."""
 
+import html as html_mod
+
 import pandas as pd
 import streamlit as st
 
+from sentinelle.core.database import Database
 from sentinelle.pages.shared import SIGNAL_ICONS, filter_lots, urgency_badge
 
 
 def render():
     """Render the 'Résultats' page."""
     st.title("\U0001f4ca Résultats")
+    db = Database()
+    db.initialize_sync()
+    runs = db.list_runs_sync(limit=50)
+    run_options = [item["run_id"] for item in runs]
+    current_run_id = st.session_state.run.run_id if st.session_state.run else None
+
+    if run_options:
+        selected = st.selectbox(
+            "Run à afficher",
+            options=run_options,
+            index=run_options.index(current_run_id) if current_run_id in run_options else 0,
+        )
+        if not st.session_state.run or st.session_state.run.run_id != selected:
+            st.session_state.run = db.load_run_sync(selected)
+
     r = st.session_state.run
     if not r:
         st.info("Lancez un workflow d'abord.")
@@ -32,10 +50,11 @@ def render():
             total_pages = max(1, (len(filtered_lots) - 1) // PAGE_SIZE + 1)
             page_num = (
                 st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1)
-                if total_pages > 1 else 1
+                if total_pages > 1
+                else 1
             )
             start = (page_num - 1) * PAGE_SIZE
-            page_lots = filtered_lots[start:start + PAGE_SIZE]
+            page_lots = filtered_lots[start : start + PAGE_SIZE]
 
             st.caption(f"{len(filtered_lots)} lots — page {page_num}/{total_pages}")
 
@@ -43,31 +62,40 @@ def render():
                 badge = urgency_badge(lot)
                 est = (
                     f"{lot.estimation_min:,.0f}\u2013{lot.estimation_max:,.0f} \u20ac"
-                    if lot.estimation_min else "\u2014"
+                    if lot.estimation_min
+                    else "\u2014"
                 )
-                label = f"{badge}  **{lot.title[:80]}** — {est}" if badge else f"**{lot.title[:80]}** — {est}"
+                label = (
+                    f"{badge}  **{lot.title[:80]}** — {est}"
+                    if badge
+                    else f"**{lot.title[:80]}** — {est}"
+                )
                 with st.expander(label):
                     if lot.description and lot.description != lot.title:
                         st.write(lot.description[:500])
                     cols = st.columns(3)
-                    cols[0].caption(f"\U0001f4cd {lot.location or '\u2014'}")
-                    cols[1].caption(f"\U0001f4c5 {lot.auction_date or '\u2014'}")
+                    em_dash = "\u2014"
+                    cols[0].caption(f"\U0001f4cd {lot.location or em_dash}")
+                    cols[1].caption(f"\U0001f4c5 {lot.auction_date or em_dash}")
                     cols[2].caption(f"\U0001f3e0 {lot.source_site}")
-                    if lot.source_url:
-                        st.markdown(f"[Voir sur {lot.source_site}]({lot.source_url})")
+                    if lot.source_url and lot.source_url.startswith("https://"):
+                        safe_site = html_mod.escape(lot.source_site)
+                        st.markdown(f"[Voir sur {safe_site}]({lot.source_url})")
 
     # Tab 2: Entités & CIDOC
     with tab2:
         all_ents = []
         for a in filtered_analyses:
             for e in a.entities:
-                all_ents.append({
-                    "Entité": e.text,
-                    "Type": e.type.value,
-                    "CIDOC-CRM": e.cidoc_class.value,
-                    "Confiance": f"{e.confidence:.0%}",
-                    "LLM": "\u2713" if e.verified_by_llm else "",
-                })
+                all_ents.append(
+                    {
+                        "Entité": e.text,
+                        "Type": e.type.value,
+                        "CIDOC-CRM": e.cidoc_class.value,
+                        "Confiance": f"{e.confidence:.0%}",
+                        "LLM": "\u2713" if e.verified_by_llm else "",
+                    }
+                )
         if all_ents:
             types: dict[str, int] = {}
             for e in all_ents:
@@ -79,12 +107,14 @@ def render():
             all_t = []
             for a in filtered_analyses:
                 for t in a.triples:
-                    all_t.append({
-                        "Sujet": t.subject,
-                        "Prédicat": t.predicate,
-                        "Objet": t.object,
-                        "Confiance": f"{t.confidence:.0%}",
-                    })
+                    all_t.append(
+                        {
+                            "Sujet": t.subject,
+                            "Prédicat": t.predicate,
+                            "Objet": t.object,
+                            "Confiance": f"{t.confidence:.0%}",
+                        }
+                    )
             if all_t:
                 st.subheader(f"Relations CIDOC-CRM ({len(all_t)})")
                 st.dataframe(pd.DataFrame(all_t), use_container_width=True, hide_index=True)

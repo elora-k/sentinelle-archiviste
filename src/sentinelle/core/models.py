@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 class AuctionLot(BaseModel):
     """A lot from an auction site."""
+
     lot_id: str
     title: str
     description: str = ""
@@ -56,6 +57,7 @@ ENTITY_TO_CIDOC: dict[str, CIDOCClass] = {
 
 class NamedEntity(BaseModel):
     """An entity extracted from text."""
+
     text: str
     type: EntityType
     cidoc_class: CIDOCClass
@@ -67,6 +69,7 @@ class NamedEntity(BaseModel):
 
 class CIDOCTriple(BaseModel):
     """A CIDOC-CRM relationship triple."""
+
     subject: str
     subject_class: str
     predicate: str
@@ -77,6 +80,7 @@ class CIDOCTriple(BaseModel):
 
 class ArchiveMatch(BaseModel):
     """A match from a public archive."""
+
     archive_name: str  # "Gallica", "FranceArchives", "data.bnf.fr"
     archive_title: str = ""
     archive_creator: str = ""
@@ -92,6 +96,7 @@ class ArchiveMatch(BaseModel):
 
 class LotAnalysis(BaseModel):
     """Complete analysis of a single auction lot."""
+
     lot: AuctionLot
     entities: list[NamedEntity] = Field(default_factory=list)
     triples: list[CIDOCTriple] = Field(default_factory=list)
@@ -100,14 +105,26 @@ class LotAnalysis(BaseModel):
 
 class WeakSignal(BaseModel):
     """A detected weak signal from the knowledge graph."""
+
     signal_type: str  # "recurring_entity", "geographic_cluster", "archive_gap"
     description: str
     entities: list[str] = Field(default_factory=list)
     importance: float = 0.5  # 0-1
 
 
+class AgentMetric(BaseModel):
+    """Execution metrics for one agent step in a pipeline run."""
+
+    agent_name: str
+    duration_ms: int
+    input_count: int = 0
+    output_count: int = 0
+    error_count: int = 0
+
+
 class PipelineRun(BaseModel):
     """Result of a complete pipeline execution."""
+
     run_id: str
     started_at: str = Field(default_factory=lambda: datetime.now().isoformat())
     completed_at: Optional[str] = None
@@ -119,6 +136,7 @@ class PipelineRun(BaseModel):
     report_path: Optional[str] = None
     errors: list[str] = Field(default_factory=list)
     stats: dict[str, Any] = Field(default_factory=dict)
+    agent_metrics: list[AgentMetric] = Field(default_factory=list)
 
 
 # ── Agent I/O envelope models ────────────────────────────────────────────────
@@ -126,44 +144,52 @@ class PipelineRun(BaseModel):
 
 class CollecteurInput(BaseModel):
     """Input for the Collecteur agent."""
+
     demo: bool = True
 
 
 class CollecteurOutput(BaseModel):
     """Output from the Collecteur agent."""
+
     lots: list[AuctionLot] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
 
 
 class AnalysteInput(BaseModel):
     """Input for the Analyste agent."""
+
     lots: list[AuctionLot]
 
 
 class AnalysteOutput(BaseModel):
     """Output from the Analyste agent."""
+
     analyses: list[LotAnalysis] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
 
 
 class CroiseurInput(BaseModel):
     """Input for the Croiseur agent."""
+
     analyses: list[LotAnalysis]
 
 
 class CroiseurOutput(BaseModel):
     """Output from the Croiseur agent (analyses enriched with archive matches)."""
+
     analyses: list[LotAnalysis] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
 
 
 class GrapheurInput(BaseModel):
     """Input for the Grapheur agent."""
+
     analyses: list[LotAnalysis]
 
 
 class GrapheurOutput(BaseModel):
     """Output from the Grapheur agent."""
+
     weak_signals: list[WeakSignal] = Field(default_factory=list)
     graph_html_path: Optional[str] = None
     stats: dict[str, Any] = Field(default_factory=dict)

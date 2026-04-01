@@ -8,21 +8,38 @@ import streamlit as st
 
 nest_asyncio.apply()
 
-from sentinelle.core.config import load_config
-from sentinelle.pages import lancer, resultats, rapport, graphe, config_page
-from sentinelle.pages.shared import APP_CSS
-from sentinelle.pipeline import Pipeline
+from sentinelle.core.config import load_config  # noqa: E402
+from sentinelle.pages import (  # noqa: E402
+    alertes,
+    config_page,
+    graphe,
+    historique,
+    lancer,
+    metriques,
+    rapport,
+    resultats,
+)
+from sentinelle.pages.shared import APP_CSS  # noqa: E402
+from sentinelle.pipeline import Pipeline  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 
-st.set_page_config(page_title="Sentinelle Archivistique", page_icon="\U0001f3db\ufe0f", layout="wide")
+st.set_page_config(
+    page_title="Sentinelle Archivistique", page_icon="\U0001f3db\ufe0f", layout="wide"
+)
 st.markdown(APP_CSS, unsafe_allow_html=True)
 
 # ── Navigation ────────────────────────────────────────────────────────────────
 
 _NAV_PAGES = [
-    "\U0001f680 Lancer", "\U0001f4ca Résultats", "\U0001f4cb Rapport",
-    "\U0001f578\ufe0f Graphe", "\u2699\ufe0f Config",
+    "\U0001f680 Lancer",
+    "\U0001f4ca Résultats",
+    "\U0001f4cb Rapport",
+    "\U0001f578\ufe0f Graphe",
+    "🚨 Alertes",
+    "📈 Métriques",
+    "📜 Historique",
+    "\u2699\ufe0f Config",
 ]
 
 _default_index = 0
@@ -88,6 +105,12 @@ elif page == "\U0001f4cb Rapport":
     rapport.render()
 elif page == "\U0001f578\ufe0f Graphe":
     graphe.render()
+elif page == "🚨 Alertes":
+    alertes.render()
+elif page == "📈 Métriques":
+    metriques.render()
+elif page == "📜 Historique":
+    historique.render()
 elif page == "\u2699\ufe0f Config":
     config_page.render()
 

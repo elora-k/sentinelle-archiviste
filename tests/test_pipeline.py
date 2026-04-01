@@ -1,7 +1,6 @@
 """Integration test: full pipeline run with demo data."""
 
 import pytest
-import pytest_asyncio
 
 from sentinelle.core.settings import AppSettings
 from sentinelle.pipeline import Pipeline
@@ -18,6 +17,7 @@ async def test_pipeline_demo_run():
     assert len(run.lots) > 0
     assert len(run.analyses) > 0
     assert run.report_path is not None
+    assert len(run.agent_metrics) >= 5
 
 
 @pytest.mark.asyncio
@@ -46,6 +46,7 @@ async def test_pipeline_produces_triples():
 async def test_pipeline_with_dict_config():
     """Pipeline should still accept raw dict config (backward compat)."""
     from sentinelle.core.config import load_config
+
     config = load_config("config/agents.yaml")
     pipeline = Pipeline(config=config, use_llm=False)
     run = await pipeline.run(demo=True)
